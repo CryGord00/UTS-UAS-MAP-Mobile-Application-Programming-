@@ -46,13 +46,14 @@ fun SenoritaNavGraph(
             navController.navigate(Screen.Home.route) { launchSingleTop = true }
         } else {
             navController.navigate(Screen.Home.route) {
-                popUpTo(Screen.Onboarding.route) { inclusive = true }
+                popUpTo(0) { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
     val openAuthFromGate: (String) -> Unit = { route ->
         authViewModel.isGuest = false
+        authViewModel.resetFormErrors()
         navController.navigate(route) {
             popUpTo(Screen.AuthRequired.route) { inclusive = true }
             launchSingleTop = true
@@ -75,9 +76,11 @@ fun SenoritaNavGraph(
         ) {
             composable(Screen.Splash.route) {
                 SplashScreen(
-                    isLoggedIn = profileViewModel.userProfile.name.isNotBlank(),
+                    checkSession = { authViewModel.checkExistingSession() },
                     onNavigateNext = { isLoggedIn ->
                         if (isLoggedIn) {
+                            profileViewModel.refreshProfile()
+                            rewardsViewModel.refreshPoints()
                             navController.navigate(Screen.Home.route) {
                                 popUpTo(Screen.Splash.route) { inclusive = true }
                             }
@@ -92,8 +95,14 @@ fun SenoritaNavGraph(
 
             composable(Screen.Onboarding.route) {
                 OnboardingScreen(
-                    onNavigateToLogin = { navController.navigate(Screen.Login.route) },
-                    onNavigateToRegister = { navController.navigate(Screen.Register.route) }
+                    onNavigateToLogin = {
+                        authViewModel.resetFormErrors()
+                        navController.navigate(Screen.Login.route)
+                    },
+                    onNavigateToRegister = {
+                        authViewModel.resetFormErrors()
+                        navController.navigate(Screen.Register.route)
+                    }
                 )
             }
 
@@ -101,15 +110,21 @@ fun SenoritaNavGraph(
                 LoginScreen(
                     authViewModel = authViewModel,
                     onLoginSuccess = {
-                        navController.navigate(Screen.Otp.route)
-                    },
-                    onNavigateToRegister = { navController.navigate(Screen.Register.route) },
-                    onContinueAsGuest = {
-                        authViewModel.isGuest = true
+                        authViewModel.isGuest = false
+                        profileViewModel.refreshProfile()
+                        rewardsViewModel.refreshPoints()
                         navigateToHome()
                     },
-                    onContinueWithGoogle = {
-                        authViewModel.isGuest = false
+                    onNavigateToRegister = {
+                        authViewModel.resetFormErrors()
+                        navController.navigate(Screen.Register.route)
+                    },
+                    onNeedsEmailVerification = {
+                        navController.navigate(Screen.Otp.route)
+                    },
+                    onContinueAsGuest = {
+                        authViewModel.isGuest = true
+                        authViewModel.resetFormErrors()
                         navigateToHome()
                     }
                 )
@@ -118,8 +133,17 @@ fun SenoritaNavGraph(
             composable(Screen.Register.route) {
                 RegisterScreen(
                     authViewModel = authViewModel,
+                    onRegisterSuccess = {
+                        authViewModel.isGuest = false
+                        profileViewModel.refreshProfile()
+                        rewardsViewModel.refreshPoints()
+                        navController.navigate(Screen.Otp.route)
+                    },
                     onNavigateToOtp = { navController.navigate(Screen.Otp.route) },
-                    onNavigateToLogin = { navController.navigate(Screen.Login.route) }
+                    onNavigateToLogin = {
+                        authViewModel.resetFormErrors()
+                        navController.navigate(Screen.Login.route)
+                    }
                 )
             }
 
@@ -128,7 +152,8 @@ fun SenoritaNavGraph(
                     authViewModel = authViewModel,
                     onOtpSuccess = {
                         authViewModel.isGuest = false
-                        profileViewModel.loadProfileForEdit()
+                        profileViewModel.refreshProfile()
+                        rewardsViewModel.refreshPoints()
                         navigateToHome()
                     },
                     onBackClick = { navController.popBackStack() }
@@ -316,6 +341,9 @@ fun SenoritaNavGraph(
                     onNavigateToRewards = { navController.navigate(Screen.Rewards.route) },
                     onNavigateToOutletLocation = { navController.navigate(Screen.OutletLocation.route) },
                     onLogoutSuccess = {
+                        authViewModel.isGuest = false
+                        authViewModel.resetFormErrors()
+                        rewardsViewModel.refreshPoints()
                         navController.navigate(Screen.Login.route) {
                             popUpTo(0) { inclusive = true }
                         }

@@ -5,13 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -23,22 +24,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senorita.app.R
 import com.senorita.app.ui.theme.SENORITATheme
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(
-    isLoggedIn: Boolean,
+    checkSession: suspend () -> Boolean,
     onNavigateNext: (Boolean) -> Unit
 ) {
     val scale = remember { Animatable(0f) }
+    val currentCheckSession by rememberUpdatedState(checkSession)
+    val currentOnNavigateNext by rememberUpdatedState(onNavigateNext)
 
     LaunchedEffect(key1 = true) {
-        scale.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 800)
-        )
-        delay(1200)
-        onNavigateNext(isLoggedIn)
+        val isLoggedIn = coroutineScope {
+            val sessionDeferred = async { currentCheckSession() }
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 800)
+            )
+            delay(1200)
+            sessionDeferred.await()
+        }
+        currentOnNavigateNext(isLoggedIn)
     }
 
     Box(
@@ -91,7 +100,7 @@ fun SplashScreen(
 fun SplashScreenPreview() {
     SENORITATheme {
         SplashScreen(
-            isLoggedIn = false,
+            checkSession = { false },
             onNavigateNext = {}
         )
     }

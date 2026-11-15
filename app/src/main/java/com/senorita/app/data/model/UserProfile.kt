@@ -1,9 +1,9 @@
 package com.senorita.app.data.model
 
 data class UserProfile(
+    val id: String = "",
     val name: String,
     val email: String,
     val phone: String,
-    val memberTier: String = "Gold Member",
-    val pointsBalance: Int = 1380
+    val pointsBalance: Int = 1000
 )

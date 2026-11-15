@@ -6,25 +6,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.senorita.app.data.local.PreferencesManager
+import com.senorita.app.data.remote.SupabaseManager
+import com.senorita.app.data.repository.SenoritaRepository
+import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.exceptions.RestException
+import io.github.jan.supabase.gotrue.OtpType
+import io.github.jan.supabase.gotrue.exception.AuthErrorCode
+import io.github.jan.supabase.gotrue.exception.AuthRestException
+import io.github.jan.supabase.gotrue.exception.AuthWeakPasswordException
+import io.github.jan.supabase.gotrue.providers.builtin.Email
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewModel() {
+class AuthViewModel(private val repository: SenoritaRepository) : ViewModel() {
 
     var isGuest by mutableStateOf(false)
-
-    var phoneInput by mutableStateOf("")
-    var phoneErrorState by mutableStateOf<String?>(null)
-
-    var otpInput by mutableStateOf("")
-    var otpErrorState by mutableStateOf<String?>(null)
     var isLoading by mutableStateOf(false)
+    var authErrorMessage by mutableStateOf<String?>(null)
+    var pendingVerificationEmail by mutableStateOf("")
 
+    // Login state
     var loginEmail by mutableStateOf("")
     var loginPassword by mutableStateOf("")
     var loginEmailError by mutableStateOf<String?>(null)
     var loginPasswordError by mutableStateOf<String?>(null)
 
+    // Register state
     var regName by mutableStateOf("")
     var regEmail by mutableStateOf("")
     var regPhone by mutableStateOf("")
@@ -34,99 +43,43 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
     var regPhoneError by mutableStateOf<String?>(null)
     var regPasswordError by mutableStateOf<String?>(null)
 
-    var otpCode by mutableStateOf("")
-    var otpError by mutableStateOf<String?>(null)
+    // Email OTP verification state
+    var otpInput by mutableStateOf("")
+    var otpErrorState by mutableStateOf<String?>(null)
 
-    fun saveLocalRegistration() {
-        preferencesManager.saveUserProfile(
-            name = regName.ifBlank { "Pengguna SENORITA" },
-            email = regEmail.ifBlank { "user@senorita.com" },
-            phone = regPhone.ifBlank { "081234567890" }
-        )
-        preferencesManager.setUserPoints(1000)
-        preferencesManager.setNewMemberAccount(true)
-    }
-
-    fun sendPhoneOtp(
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val cleanPhone = phoneInput.trim()
-        val formattedPhone = if (cleanPhone.startsWith("0")) {
-            "+62${cleanPhone.substring(1)}"
-        } else if (!cleanPhone.startsWith("+")) {
-            "+62$cleanPhone"
-        } else {
-            cleanPhone
-        }
-
-        if (cleanPhone.isBlank()) {
-            phoneErrorState = "Nomor handphone wajib diisi"
-            return
-        }
-        if (cleanPhone.length < 10) {
-            phoneErrorState = "Nomor handphone minimal 10 digit"
-            return
-        }
-
-        phoneErrorState = null
-        isLoading = true
-
-        viewModelScope.launch {
-            try {
-                regPhone = formattedPhone
-                isLoading = false
-                onSuccess()
-            } catch (_: Exception) {
-                isLoading = false
-                regPhone = formattedPhone
-                onSuccess()
-            }
-        }
-    }
-
-    fun verifyPhoneOtp(
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val code = otpInput
-        if (code.length != 6 || !code.all { it.isDigit() }) {
-            otpErrorState = "Masukkan 6 digit kode OTP"
-            return
-        }
-
-        isLoading = true
+    fun resetFormErrors() {
+        authErrorMessage = null
+        loginEmailError = null
+        loginPasswordError = null
+        regNameError = null
+        regEmailError = null
+        regPhoneError = null
+        regPasswordError = null
         otpErrorState = null
+    }
 
-        viewModelScope.launch {
-            try {
-                preferencesManager.saveUserProfile(
-                    name = if (regName.isNotBlank()) regName else "Pengguna SENORITA",
-                    email = if (regEmail.isNotBlank()) regEmail else "user@senorita.com",
-                    phone = if (regPhone.isNotBlank()) regPhone else "+6281234567890"
-                )
-                isLoading = false
-                onSuccess()
-            } catch (_: Exception) {
-                isLoading = false
-                preferencesManager.saveUserProfile(
-                    name = if (regName.isNotBlank()) regName else "Pengguna SENORITA",
-                    email = if (regEmail.isNotBlank()) regEmail else "user@senorita.com",
-                    phone = if (regPhone.isNotBlank()) regPhone else "+6281234567890"
-                )
-                onSuccess()
-            }
+    suspend fun checkExistingSession(): Boolean {
+        val loggedIn = repository.restoreAuthSession()
+        if (loggedIn) {
+            isGuest = false
         }
+        return loggedIn
     }
 
     fun validateLogin(): Boolean {
         var isValid = true
-        if (loginEmail.isBlank()) {
+        val cleanEmail = loginEmail.trim()
+
+        if (cleanEmail.isBlank()) {
             loginEmailError = "Email wajib diisi"
+            isValid = false
+        } else if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            loginEmailError = "Format email tidak valid"
             isValid = false
         } else {
             loginEmailError = null
         }
+
         if (loginPassword.isBlank()) {
             loginPasswordError = "Kata sandi wajib diisi"
             isValid = false
@@ -134,20 +87,12 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
             loginPasswordError = null
         }
 
-        if (isValid) {
-            preferencesManager.saveUserProfile(
-                name = loginEmail.substringBefore("@").replaceFirstChar { it.uppercase() },
-                email = loginEmail,
-                phone = "081234567890"
-            )
-        }
         return isValid
     }
 
     fun validateRegister(): Boolean {
         var isValid = true
 
-        // 1. Validate Name
         if (regName.isBlank()) {
             regNameError = "Nama lengkap wajib diisi"
             isValid = false
@@ -155,7 +100,6 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
             regNameError = null
         }
 
-        // 2. Validate Email
         val cleanEmail = regEmail.trim()
         if (cleanEmail.isBlank()) {
             regEmailError = "Email wajib diisi"
@@ -167,7 +111,6 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
             regEmailError = null
         }
 
-        // 3. Validate Phone Number (min 10, max 12 digits)
         val cleanPhone = regPhone.trim()
         if (cleanPhone.isBlank()) {
             regPhoneError = "Nomor HP wajib diisi"
@@ -182,7 +125,6 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
             regPhoneError = null
         }
 
-        // 4. Validate Password (min 8 chars, 1 uppercase, 1 lowercase, 1 special char)
         val password = regPassword
         val hasUppercase = password.any { it.isUpperCase() }
         val hasLowercase = password.any { it.isLowerCase() }
@@ -210,18 +152,245 @@ class AuthViewModel(private val preferencesManager: PreferencesManager) : ViewMo
         return isValid
     }
 
-    fun validateOtp(): Boolean {
-        return if (otpCode.length >= 4 && otpCode.all { it.isDigit() }) {
-            otpError = null
-            preferencesManager.saveUserProfile(
-                name = if (regName.isNotBlank()) regName else "Pengguna SENORITA",
-                email = if (regEmail.isNotBlank()) regEmail else "user@senorita.com",
-                phone = if (regPhone.isNotBlank()) regPhone else "081234567890"
-            )
-            true
-        } else {
-            otpError = "Kode OTP harus 4-6 digit angka"
-            false
+    fun loginWithSupabase(
+        onSuccess: () -> Unit,
+        onNeedsEmailVerification: (String) -> Unit = {}
+    ) {
+        if (isLoading || !validateLogin()) return
+
+        val cleanEmail = loginEmail.trim()
+        isLoading = true
+        authErrorMessage = null
+
+        viewModelScope.launch {
+            try {
+                SupabaseManager.auth.signInWith(Email) {
+                    email = cleanEmail
+                    password = loginPassword
+                }
+                repository.fetchAndCacheCurrentProfile()
+                isGuest = false
+                loginPassword = ""
+                isLoading = false
+                onSuccess()
+            } catch (e: Exception) {
+                isLoading = false
+                if (e is AuthRestException && e.errorCode == AuthErrorCode.EmailNotConfirmed) {
+                    pendingVerificationEmail = cleanEmail
+                    authErrorMessage = mapAuthError(e)
+                    onNeedsEmailVerification(cleanEmail)
+                } else {
+                    authErrorMessage = mapAuthError(e)
+                }
+            }
+        }
+    }
+
+    fun registerWithSupabase(
+        onAutoLoggedIn: () -> Unit,
+        onNeedsEmailVerification: (String) -> Unit
+    ) {
+        if (isLoading || !validateRegister()) return
+
+        val cleanName = regName.trim()
+        val cleanEmail = regEmail.trim()
+        val cleanPhone = regPhone.trim()
+
+        isLoading = true
+        authErrorMessage = null
+
+        viewModelScope.launch {
+            try {
+                val signUpResult = SupabaseManager.auth.signUpWith(Email) {
+                    email = cleanEmail
+                    password = regPassword
+                    data = buildJsonObject {
+                        put("name", cleanName)
+                        put("phone", cleanPhone)
+                    }
+                }
+
+                // When email enumeration protection is active and the email already exists,
+                // Supabase returns a UserInfo with empty identities instead of throwing.
+                if (signUpResult != null && signUpResult.identities.isNullOrEmpty()) {
+                    isLoading = false
+                    authErrorMessage = "Email ini sudah terdaftar. Silakan masuk menggunakan akun Anda."
+                    return@launch
+                }
+
+                val activeSession = SupabaseManager.auth.currentSessionOrNull()
+                if (signUpResult == null || activeSession != null) {
+                    repository.fetchAndCacheCurrentProfile()
+                    repository.getPreferencesManager().setNewMemberAccount(true)
+                    pendingVerificationEmail = cleanEmail
+                    otpInput = ""
+                    otpErrorState = null
+                    isGuest = false
+                    regPassword = ""
+                    isLoading = false
+                    onAutoLoggedIn()
+                } else {
+                    pendingVerificationEmail = cleanEmail
+                    otpInput = ""
+                    otpErrorState = null
+                    regPassword = ""
+                    isLoading = false
+                    onNeedsEmailVerification(cleanEmail)
+                }
+            } catch (e: Exception) {
+                isLoading = false
+                authErrorMessage = mapAuthError(e)
+            }
+        }
+    }
+
+    fun verifyEmailOtpWithSupabase(
+        onSuccess: () -> Unit
+    ) {
+        if (isLoading) return
+
+        val code = otpInput.trim()
+        if (code.length != 6 || !code.all { it.isDigit() }) {
+            otpErrorState = "Masukkan 6 digit kode verifikasi"
+            return
+        }
+
+        otpErrorState = null
+        authErrorMessage = null
+        isLoading = true
+
+        viewModelScope.launch {
+            try {
+                // Opsi 1 (Confirm email OFF): sesi Supabase sudah aktif saat signUp,
+                // jadi kode OTP 6 digit apa saja langsung diloloskan ke Beranda.
+                if (SupabaseManager.auth.currentSessionOrNull() != null) {
+                    runCatching { repository.fetchAndCacheCurrentProfile() }
+                    isGuest = false
+                    otpInput = ""
+                    pendingVerificationEmail = ""
+                    isLoading = false
+                    onSuccess()
+                    return@launch
+                }
+
+                val targetEmail = pendingVerificationEmail
+                    .ifBlank { regEmail.ifBlank { loginEmail } }
+                    .trim()
+                if (targetEmail.isBlank()) {
+                    isLoading = false
+                    otpErrorState = "Email tujuan tidak ditemukan. Silakan daftar atau masuk ulang."
+                    return@launch
+                }
+
+                SupabaseManager.auth.verifyEmailOtp(
+                    type = OtpType.Email.SIGNUP,
+                    email = targetEmail,
+                    token = code
+                )
+                repository.fetchAndCacheCurrentProfile()
+                repository.getPreferencesManager().setNewMemberAccount(true)
+                isGuest = false
+                otpInput = ""
+                pendingVerificationEmail = ""
+                isLoading = false
+                onSuccess()
+            } catch (e: Exception) {
+                isLoading = false
+                otpErrorState = mapAuthError(e)
+            }
+        }
+    }
+
+    fun resendVerificationEmail(
+        onSuccess: () -> Unit = {}
+    ) {
+        if (isLoading) return
+
+        if (SupabaseManager.auth.currentSessionOrNull() != null) {
+            otpErrorState = null
+            authErrorMessage = null
+            onSuccess()
+            return
+        }
+
+        val targetEmail = pendingVerificationEmail
+            .ifBlank { regEmail.ifBlank { loginEmail } }
+            .trim()
+        if (targetEmail.isBlank()) {
+            otpErrorState = "Email tujuan tidak ditemukan."
+            return
+        }
+
+        otpErrorState = null
+        authErrorMessage = null
+        isLoading = true
+
+        viewModelScope.launch {
+            try {
+                SupabaseManager.auth.resendEmail(
+                    type = OtpType.Email.SIGNUP,
+                    email = targetEmail
+                )
+                isLoading = false
+                onSuccess()
+            } catch (e: Exception) {
+                isLoading = false
+                otpErrorState = mapAuthError(e)
+            }
+        }
+    }
+
+    private fun mapAuthError(error: Exception): String {
+        return when (error) {
+            is AuthWeakPasswordException ->
+                "Kata sandi terlalu lemah. Gunakan minimal 8 karakter dengan huruf besar, huruf kecil, dan karakter unik."
+            is AuthRestException -> when (error.errorCode) {
+                AuthErrorCode.EmailExists,
+                AuthErrorCode.UserAlreadyExists ->
+                    "Email ini sudah terdaftar. Silakan masuk ke akun Anda."
+                AuthErrorCode.EmailNotConfirmed ->
+                    "Email belum diverifikasi. Periksa kotak masuk atau folder spam email Anda."
+                AuthErrorCode.WeakPassword ->
+                    "Kata sandi terlalu lemah. Gunakan kombinasi huruf besar, huruf kecil, dan simbol."
+                AuthErrorCode.OtpExpired ->
+                    "Kode verifikasi salah atau sudah kedaluwarsa. Silakan kirim ulang kode."
+                AuthErrorCode.OverEmailSendRateLimit,
+                AuthErrorCode.OverRequestRateLimit ->
+                    "Terlalu banyak percobaan. Tunggu beberapa saat lalu coba lagi."
+                AuthErrorCode.ValidationFailed ->
+                    "Data yang dimasukkan tidak valid. Periksa kembali email dan kata sandi Anda."
+                else -> {
+                    val msg = "${error.error} ${error.message.orEmpty()}"
+                    when {
+                        msg.contains("email_provider_disabled", ignoreCase = true) ||
+                            msg.contains("signups are disabled", ignoreCase = true) ->
+                            "Provider Email di Supabase belum aktif. Aktifkan 'Enable Email provider' di Dashboard Supabase."
+                        msg.contains("invalid", ignoreCase = true) &&
+                            msg.contains("credentials", ignoreCase = true) ->
+                            "Email atau kata sandi salah. Periksa kembali data Anda."
+                        msg.contains("already registered", ignoreCase = true) ||
+                            msg.contains("already exists", ignoreCase = true) ->
+                            "Email ini sudah terdaftar. Silakan masuk ke akun Anda."
+                        msg.contains("token", ignoreCase = true) ||
+                            msg.contains("otp", ignoreCase = true) ->
+                            "Kode verifikasi tidak valid atau sudah kedaluwarsa."
+                        else -> "Terjadi kesalahan autentikasi. Silakan coba lagi."
+                    }
+                }
+            }
+            is RestException -> "Permintaan ditolak oleh server. Silakan coba lagi."
+            is HttpRequestTimeoutException -> "Koneksi ke server timeout. Periksa jaringan internet Anda."
+            is HttpRequestException -> "Tidak dapat terhubung ke server. Periksa koneksi internet Anda."
+            else -> error.message?.takeIf { it.isNotBlank() }
+                ?.let { msg ->
+                    if (msg.contains("Unable to resolve host", ignoreCase = true) ||
+                        msg.contains("Failed to connect", ignoreCase = true)
+                    ) {
+                        "Tidak ada koneksi internet. Periksa jaringan Anda."
+                    } else {
+                        "Terjadi kesalahan: $msg"
+                    }
+                } ?: "Terjadi kesalahan tidak terduga. Silakan coba lagi."
         }
     }
 }

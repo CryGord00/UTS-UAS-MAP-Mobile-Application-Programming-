@@ -32,7 +32,7 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
     }
 
     fun redeemReward(reward: Reward): Boolean {
-        return if (repository.getPreferencesManager().deductPoints(reward.pointsCost)) {
+        return if (repository.deductPointsAndSync(reward.pointsCost)) {
             repository.applyVoucher(reward)
             refreshPoints()
 

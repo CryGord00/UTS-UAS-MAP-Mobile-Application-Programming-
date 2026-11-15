@@ -9,6 +9,5 @@ data class SupabaseProfile(
     @SerialName("name") val name: String = "",
     @SerialName("email") val email: String = "",
     @SerialName("phone") val phone: String = "",
-    @SerialName("member_tier") val memberTier: String = "Gold Member",
-    @SerialName("points_balance") val pointsBalance: Int = 1380
+    @SerialName("points_balance") val pointsBalance: Int = 1000
 )

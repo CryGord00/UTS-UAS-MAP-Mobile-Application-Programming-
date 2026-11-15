@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class SupabaseOrder(
     @SerialName("id") val id: String,
+    @SerialName("user_id") val userId: String? = null,
     @SerialName("customer_name") val customerName: String? = null,
     @SerialName("customer_phone") val customerPhone: String? = null,
     @SerialName("outlet_name") val outletName: String,

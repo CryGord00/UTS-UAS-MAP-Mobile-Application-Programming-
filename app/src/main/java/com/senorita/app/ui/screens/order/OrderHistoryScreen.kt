@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.model.Order
 import com.senorita.app.data.model.OrderStatus
+import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.OrderViewModel
@@ -207,12 +208,21 @@ fun OrderHistoryCard(
                 Column(
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = order.items
+                    val itemsSummary = if (order.items.isNotEmpty()) {
+                        order.items
                             .take(2)
                             .joinToString(", ") {
                                 it.menuItem.name
-                            },
+                            }
+                    } else {
+                        val typeLabel = when (order.orderType) {
+                            OrderType.DINE_IN -> "Dine In"
+                            OrderType.TAKEAWAY -> "Takeaway"
+                        }
+                        "Pesanan $typeLabel (${order.paymentMethod})"
+                    }
+                    Text(
+                        text = itemsSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2

@@ -237,9 +237,10 @@ fun ProfileScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        profileViewModel.logout()
-                        showLogoutDialog = false
-                        onLogoutSuccess()
+                        profileViewModel.logout {
+                            showLogoutDialog = false
+                            onLogoutSuccess()
+                        }
                     }
                 ) {
                     Text("Keluar", color = MaterialTheme.colorScheme.error)

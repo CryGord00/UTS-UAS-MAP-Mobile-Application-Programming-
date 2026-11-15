@@ -13,11 +13,11 @@ class PreferencesManager(context: Context) {
 
     companion object {
         private const val KEY_IS_LOGGED_IN = "is_logged_in"
+        private const val KEY_USER_ID = "user_id"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_USER_EMAIL = "user_email"
         private const val KEY_USER_PHONE = "user_phone"
         private const val KEY_USER_POINTS = "user_points"
-        private const val KEY_MEMBER_TIER = "member_tier"
         private const val KEY_IS_NEW_MEMBER = "is_new_member"
         private const val KEY_POINT_TRANSACTIONS = "point_transactions"
     }
@@ -28,25 +28,36 @@ class PreferencesManager(context: Context) {
 
     fun getUserProfile(): UserProfile {
         return UserProfile(
+            id = prefs.getString(KEY_USER_ID, "") ?: "",
             name = prefs.getString(KEY_USER_NAME, "") ?: "",
             email = prefs.getString(KEY_USER_EMAIL, "") ?: "",
             phone = prefs.getString(KEY_USER_PHONE, "") ?: "",
-            memberTier = prefs.getString(KEY_MEMBER_TIER, "Gold Member") ?: "Gold Member",
-            pointsBalance = prefs.getInt(KEY_USER_POINTS, 1240)
+            pointsBalance = prefs.getInt(KEY_USER_POINTS, 1000)
         )
     }
 
-    fun saveUserProfile(name: String, email: String, phone: String) {
-        prefs.edit()
-            .putString(KEY_USER_NAME, name)
-            .putString(KEY_USER_EMAIL, email)
-            .putString(KEY_USER_PHONE, phone)
-            .putBoolean(KEY_IS_LOGGED_IN, true)
-            .apply()
+    fun saveUserProfile(
+        name: String,
+        email: String,
+        phone: String,
+        userId: String = prefs.getString(KEY_USER_ID, "") ?: "",
+        pointsBalance: Int? = null
+    ) {
+        prefs.edit().apply {
+            putString(KEY_USER_ID, userId)
+            putString(KEY_USER_NAME, name)
+            putString(KEY_USER_EMAIL, email)
+            putString(KEY_USER_PHONE, phone)
+            if (pointsBalance != null) {
+                putInt(KEY_USER_POINTS, pointsBalance)
+            }
+            putBoolean(KEY_IS_LOGGED_IN, true)
+            apply()
+        }
     }
 
     fun getUserPoints(): Int {
-        return prefs.getInt(KEY_USER_POINTS, 1240)
+        return prefs.getInt(KEY_USER_POINTS, 1000)
     }
 
     fun setUserPoints(points: Int) {

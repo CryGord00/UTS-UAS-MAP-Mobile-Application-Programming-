@@ -7,6 +7,8 @@ import com.senorita.app.data.model.*
 import com.senorita.app.data.remote.SupabaseManager
 import com.senorita.app.data.remote.model.SupabaseMenuItem
 import com.senorita.app.data.remote.model.SupabaseOrder
+import com.senorita.app.data.remote.model.SupabaseProfile
+import io.github.jan.supabase.postgrest.query.Order as PostgrestOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -171,6 +176,170 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         _appliedVoucher.value = reward
     }
 
+    suspend fun restoreAuthSession(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            SupabaseManager.auth.awaitInitialization()
+            val user = SupabaseManager.auth.currentUserOrNull() ?: return@withContext false
+            fetchAndCacheCurrentProfile()
+            true
+        } catch (e: Exception) {
+            Log.e("SenoritaRepository", "Failed to restore auth session: ${e.message}")
+            SupabaseManager.auth.currentUserOrNull() != null &&
+                preferencesManager.getUserProfile().name.isNotBlank()
+        }
+    }
+
+    suspend fun fetchAndCacheCurrentProfile(): SupabaseProfile? = withContext(Dispatchers.IO) {
+        val user = SupabaseManager.auth.currentUserOrNull() ?: return@withContext null
+        val existingProfile = SupabaseManager.postgrest["profiles"]
+            .select {
+                filter { eq("id", user.id) }
+            }
+            .decodeSingleOrNull<SupabaseProfile>()
+
+        val profile = existingProfile ?: run {
+            val metaName = user.userMetadata?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val metaPhone = user.userMetadata?.get("phone")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val email = user.email.orEmpty()
+            val fallbackName = metaName.ifBlank {
+                email.substringBefore("@").ifBlank { "Pengguna SENORITA" }
+            }
+            val newProfile = SupabaseProfile(
+                id = user.id,
+                name = fallbackName,
+                email = email,
+                phone = metaPhone.ifBlank { user.phone.orEmpty() },
+                pointsBalance = 1000
+            )
+            SupabaseManager.postgrest["profiles"].upsert(newProfile)
+            newProfile
+        }
+
+        preferencesManager.saveUserProfile(
+            name = profile.name,
+            email = profile.email,
+            phone = profile.phone,
+            userId = profile.id,
+            pointsBalance = profile.pointsBalance
+        )
+        fetchUserOrdersFromSupabase(user.id)
+        profile
+    }
+
+    suspend fun updateUserProfile(
+        name: String,
+        email: String,
+        phone: String
+    ): Result<SupabaseProfile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanName = name.trim()
+            val cleanEmail = email.trim()
+            val cleanPhone = phone.trim()
+            val user = SupabaseManager.auth.currentUserOrNull()
+
+            if (user != null) {
+                val currentEmail = user.email.orEmpty()
+                if (cleanEmail.isNotBlank() && !cleanEmail.equals(currentEmail, ignoreCase = true)) {
+                    SupabaseManager.auth.updateUser {
+                        this.email = cleanEmail
+                    }
+                }
+                SupabaseManager.postgrest["profiles"].update({
+                    set("name", cleanName)
+                    set("email", cleanEmail)
+                    set("phone", cleanPhone)
+                }) {
+                    filter { eq("id", user.id) }
+                }
+            }
+
+            val currentPoints = preferencesManager.getUserPoints()
+            preferencesManager.saveUserProfile(
+                name = cleanName,
+                email = cleanEmail,
+                phone = cleanPhone,
+                userId = user?.id ?: preferencesManager.getUserProfile().id,
+                pointsBalance = currentPoints
+            )
+            SupabaseProfile(
+                id = user?.id ?: "",
+                name = cleanName,
+                email = cleanEmail,
+                phone = cleanPhone,
+                pointsBalance = currentPoints
+            )
+        }
+    }
+
+    fun syncPointsToSupabase(newPoints: Int) {
+        repositoryScope.launch {
+            val userId = SupabaseManager.auth.currentUserOrNull()?.id ?: return@launch
+            try {
+                SupabaseManager.postgrest["profiles"].update({
+                    set("points_balance", newPoints.coerceAtLeast(0))
+                }) {
+                    filter { eq("id", userId) }
+                }
+                Log.d("SenoritaRepository", "Synced points ($newPoints) to Supabase profile.")
+            } catch (e: Exception) {
+                Log.e("SenoritaRepository", "Failed to sync points to Supabase: ${e.message}")
+            }
+        }
+    }
+
+    fun deductPointsAndSync(amount: Int): Boolean {
+        val deducted = preferencesManager.deductPoints(amount)
+        if (deducted) {
+            syncPointsToSupabase(preferencesManager.getUserPoints())
+        }
+        return deducted
+    }
+
+    suspend fun fetchUserOrdersFromSupabase(userId: String) = withContext(Dispatchers.IO) {
+        try {
+            val remoteOrders = SupabaseManager.postgrest["orders"]
+                .select {
+                    filter { eq("user_id", userId) }
+                    order("created_at", PostgrestOrder.DESCENDING)
+                }
+                .decodeList<SupabaseOrder>()
+
+            if (remoteOrders.isEmpty()) return@withContext
+
+            val existingById = _orders.value.associateBy { it.id }
+            val mappedRemote = remoteOrders.map { remote ->
+                val existing = existingById[remote.id]
+                Order(
+                    id = remote.id,
+                    items = existing?.items ?: emptyList(),
+                    orderType = runCatching { OrderType.valueOf(remote.orderType) }.getOrDefault(OrderType.DINE_IN),
+                    outletName = remote.outletName,
+                    tableNumber = remote.tableNumber.orEmpty(),
+                    subtotal = remote.subtotal,
+                    taxAndService = remote.taxAndService,
+                    discount = remote.discount,
+                    totalAmount = remote.totalAmount,
+                    paymentMethod = remote.paymentMethod,
+                    status = runCatching { OrderStatus.valueOf(remote.status) }.getOrDefault(OrderStatus.PROCESSING),
+                    timestamp = existing?.timestamp ?: System.currentTimeMillis(),
+                    customerName = remote.customerName.orEmpty(),
+                    customerPhone = remote.customerPhone.orEmpty()
+                )
+            }
+            val remoteIds = mappedRemote.map { it.id }.toSet()
+            val localOnly = _orders.value.filter { it.id !in remoteIds }
+            _orders.value = mappedRemote + localOnly
+        } catch (e: Exception) {
+            Log.e("SenoritaRepository", "Failed to fetch user orders from Supabase: ${e.message}")
+        }
+    }
+
+    suspend fun signOut() = withContext(Dispatchers.IO) {
+        runCatching { SupabaseManager.auth.signOut() }
+        preferencesManager.logout()
+        _orders.value = MockData.initialOrders
+    }
+
     fun completeOrder(orderId: String) {
         val updated = _orders.value.map { order ->
             if (order.id == orderId && order.status != OrderStatus.COMPLETED && order.status != OrderStatus.CANCELLED) {
@@ -180,6 +349,22 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
             }
         }
         _orders.value = updated
+
+        val userId = SupabaseManager.auth.currentUserOrNull()?.id ?: return
+        repositoryScope.launch {
+            try {
+                SupabaseManager.postgrest["orders"].update({
+                    set("status", OrderStatus.COMPLETED.name)
+                }) {
+                    filter {
+                        eq("id", orderId)
+                        eq("user_id", userId)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("SenoritaRepository", "Failed to update order status in Supabase: ${e.message}")
+            }
+        }
     }
 
     fun createOrder(paymentMethod: String): Order {
@@ -209,11 +394,14 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         updatedOrders.add(0, order)
         _orders.value = updatedOrders
 
+        val currentUserId = SupabaseManager.auth.currentUserOrNull()?.id
+
         // Asynchronously sync order to Supabase
         repositoryScope.launch {
             try {
                 val supabaseOrder = SupabaseOrder(
                     id = order.id,
+                    userId = currentUserId,
                     customerName = order.customerName.ifBlank { null },
                     customerPhone = order.customerPhone.ifBlank { null },
                     outletName = order.outletName,
@@ -241,6 +429,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
         val pointsEarned = (total / 10000).toInt() * 10
         preferencesManager.addPoints(pointsEarned)
+        syncPointsToSupabase(preferencesManager.getUserPoints())
         val currentDate = SimpleDateFormat("dd MMM yyyy", Locale("id", "ID")).format(Date())
         preferencesManager.addPointTransaction(
             PointTransaction(

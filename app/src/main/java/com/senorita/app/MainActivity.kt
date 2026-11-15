@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
 
         val preferencesManager = PreferencesManager(applicationContext)
         val repository = SenoritaRepository(preferencesManager)
-        val authViewModel = AuthViewModel(preferencesManager)
+        val authViewModel = AuthViewModel(repository)
         val menuViewModel = MenuViewModel(repository)
         val cartViewModel = CartViewModel(repository)
         val orderViewModel = OrderViewModel(repository)

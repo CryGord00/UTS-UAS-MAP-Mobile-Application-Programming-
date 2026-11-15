@@ -3,6 +3,7 @@ package com.senorita.app.ui.screens.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -109,12 +110,29 @@ fun EditProfileScreen(
                 }
              }
 
+            profileViewModel.saveErrorMessage?.let { errorMsg ->
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        text = errorMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             SenoritaButton(
-                text = "Simpan Perubahan",
+                text = if (profileViewModel.isSaving) "Menyimpan..." else "Simpan Perubahan",
+                enabled = !profileViewModel.isSaving,
                 onClick = {
-                    if (profileViewModel.saveProfile()) {
+                    profileViewModel.saveProfile {
                         onSaveSuccess()
                     }
                 }
