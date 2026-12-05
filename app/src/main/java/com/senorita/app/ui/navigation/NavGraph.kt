@@ -322,7 +322,9 @@ fun SenoritaNavGraph(
             }
 
             composable(Screen.OutletLocation.route) {
+                val outlets by orderViewModel.outlets.collectAsState()
                 OutletLocationScreen(
+                    outlets = outlets,
                     onBackClick = { navController.popBackStack() }
                 )
             }

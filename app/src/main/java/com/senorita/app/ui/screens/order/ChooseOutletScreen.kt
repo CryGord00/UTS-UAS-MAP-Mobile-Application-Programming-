@@ -60,7 +60,7 @@ fun ChooseOutletScreen(
 
     val selectedOutlet by orderViewModel.selectedOutlet.collectAsState()
     val selectedOrderType by orderViewModel.selectedOrderType.collectAsState()
-    val outlets = remember(orderViewModel) { orderViewModel.repository.getOutlets() }
+    val outlets by orderViewModel.outlets.collectAsState()
     val pickupOptions = remember {
         val now = LocalTime.now()
         val formatter = DateTimeFormatter.ofPattern("HH:mm")

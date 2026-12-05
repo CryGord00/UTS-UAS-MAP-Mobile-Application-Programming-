@@ -58,6 +58,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun OutletLocationScreen(
+    outlets: List<Outlet> = MockData.outlets,
     onBackClick: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -137,9 +138,9 @@ fun OutletLocationScreen(
         }
     }
 
-    val distances = remember(position) {
+    val distances = remember(position, outlets) {
         position?.let { current ->
-            MockData.outlets.associate { outlet ->
+            outlets.associate { outlet ->
                 val meters = FloatArray(1)
                 Location.distanceBetween(
                     current.latitude, current.longitude, outlet.latitude, outlet.longitude, meters
@@ -184,7 +185,7 @@ fun OutletLocationScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            InteractiveOutletMap(MockData.outlets, position)
+            InteractiveOutletMap(outlets, position)
 
             TextButton(
                 onClick = { findLocation() },
@@ -229,7 +230,7 @@ fun OutletLocationScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            val filteredOutlets = MockData.outlets.filter { outlet ->
+            val filteredOutlets = outlets.filter { outlet ->
                 outlet.name.contains(searchQuery, ignoreCase = true) ||
                 outlet.address.contains(searchQuery, ignoreCase = true)
             }.sortedBy { distances[it.id] }

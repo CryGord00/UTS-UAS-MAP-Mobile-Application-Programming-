@@ -89,12 +89,6 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
             if (active) target.setStyle(STYLE_URL) { style ->
                 if (active) {
                     target.uiSettings.isLogoEnabled = false
-                    val pin = checkNotNull(ContextCompat.getDrawable(context, R.drawable.ic_outlet_pin))
-                    val icon = IconFactory.getInstance(context).fromBitmap(pin.toBitmap())
-                    outlets.zip(coordinates).forEach { (outlet, point) ->
-                        target.addMarker(MarkerOptions().position(point).icon(icon)
-                            .title(outlet.name).snippet(outlet.address))
-                    }
                     val locationSource = GeoJsonSource(LOCATION_SOURCE)
                     style.addSource(locationSource)
                     style.addLayer(CircleLayer("senorita-location-glow", LOCATION_SOURCE).withProperties(
@@ -107,7 +101,6 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
                     source = locationSource
                     map = target
                     failed = false
-                    mapView.post { if (active) showOutlets(target) }
                 }
             }
         }
@@ -128,6 +121,20 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
             mapView.onDestroy()
         }
+    }
+
+    LaunchedEffect(map, outlets) {
+        val activeMap = map ?: return@LaunchedEffect
+        activeMap.clear()
+        val pin = checkNotNull(ContextCompat.getDrawable(context, R.drawable.ic_outlet_pin))
+        val icon = IconFactory.getInstance(context).fromBitmap(pin.toBitmap())
+        outlets.zip(coordinates).forEach { (outlet, point) ->
+            activeMap.addMarker(
+                MarkerOptions().position(point).icon(icon)
+                    .title(outlet.name).snippet(outlet.address)
+            )
+        }
+        mapView.post { if (map === activeMap) showOutlets(activeMap) }
     }
 
     LaunchedEffect(source, position) {

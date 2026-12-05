@@ -7,6 +7,7 @@ import com.senorita.app.data.model.*
 import com.senorita.app.data.remote.SupabaseManager
 import com.senorita.app.data.remote.model.SupabaseMenuItem
 import com.senorita.app.data.remote.model.SupabaseOrder
+import com.senorita.app.data.remote.model.SupabaseOutlet
 import com.senorita.app.data.remote.model.SupabaseProfile
 import io.github.jan.supabase.postgrest.query.Order as PostgrestOrder
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,9 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     private val _selectedOutlet = MutableStateFlow<Outlet>(MockData.outlets[0])
     val selectedOutlet: StateFlow<Outlet> = _selectedOutlet.asStateFlow()
 
+    private val _outlets = MutableStateFlow<List<Outlet>>(MockData.outlets)
+    val outlets: StateFlow<List<Outlet>> = _outlets.asStateFlow()
+
     private val _selectedOrderType = MutableStateFlow<OrderType>(OrderType.DINE_IN)
     val selectedOrderType: StateFlow<OrderType> = _selectedOrderType.asStateFlow()
 
@@ -52,6 +56,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     init {
         // Fetch real-time menu items from Supabase, with automatic fallback to MockData
         fetchMenuItemsFromSupabase()
+        fetchOutletsFromSupabase()
 
         // Automatically complete active initial orders after 30 seconds
         repositoryScope.launch {
@@ -104,6 +109,37 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         }
     }
 
+    fun fetchOutletsFromSupabase() {
+        repositoryScope.launch {
+            try {
+                val remoteOutlets = SupabaseManager.postgrest["outlets"]
+                    .select()
+                    .decodeList<SupabaseOutlet>()
+
+                if (remoteOutlets.isNotEmpty()) {
+                    val mapped = remoteOutlets.map { remote ->
+                        Outlet(
+                            id = remote.id,
+                            name = remote.name,
+                            address = remote.address,
+                            distanceKm = remote.distanceKm,
+                            openingHours = remote.openingHours,
+                            phoneNumber = remote.phoneNumber,
+                            latitude = remote.latitude,
+                            longitude = remote.longitude
+                        )
+                    }
+                    _outlets.value = mapped
+                    val currentSelectedId = _selectedOutlet.value.id
+                    _selectedOutlet.value = mapped.find { it.id == currentSelectedId } ?: mapped.first()
+                    Log.d("SenoritaRepository", "Loaded ${mapped.size} outlets from Supabase successfully.")
+                }
+            } catch (e: Exception) {
+                Log.e("SenoritaRepository", "Failed to fetch outlets from Supabase, using local MockData fallback: ${e.message}")
+            }
+        }
+    }
+
     fun getPreferencesManager(): PreferencesManager = preferencesManager
 
     fun getMenuItems(): List<MenuItem> = _menuItems.value
@@ -111,7 +147,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     fun getMenuItemById(id: String): MenuItem? =
         _menuItems.value.find { it.id == id } ?: MockData.menuItems.find { it.id == id }
 
-    fun getOutlets(): List<Outlet> = MockData.outlets
+    fun getOutlets(): List<Outlet> = _outlets.value
 
     fun selectOutlet(outlet: Outlet) {
         _selectedOutlet.value = outlet

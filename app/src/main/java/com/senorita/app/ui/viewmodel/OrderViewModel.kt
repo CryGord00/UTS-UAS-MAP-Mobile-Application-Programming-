@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
 
     val orders: StateFlow<List<Order>> = repository.orders
+    val outlets: StateFlow<List<Outlet>> = repository.outlets
     val selectedOutlet: StateFlow<Outlet> = repository.selectedOutlet
     val selectedOrderType: StateFlow<OrderType> = repository.selectedOrderType
     val selectedTableNumber: StateFlow<String> = repository.selectedTableNumber
