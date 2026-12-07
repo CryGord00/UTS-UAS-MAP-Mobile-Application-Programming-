@@ -102,16 +102,14 @@ fun ChooseOutletScreen(
                             "Lanjut ke Pembayaran"
                         },
                         onClick = {
-                            // Validasi dan navigasi asli kelompok
-                            if (orderViewModel.validateOrderForm()) {
-                                if (
-                                    selectedOrderType == OrderType.DINE_IN &&
-                                    orderViewModel.tableNumberInput.isBlank()
-                                ) {
+                            val needsTableScan = selectedOrderType == OrderType.DINE_IN &&
+                                orderViewModel.tableNumberInput.isBlank()
+                            if (needsTableScan) {
+                                if (orderViewModel.validateOrderForm(requireTableNumber = false)) {
                                     onNavigateToScanQr()
-                                } else {
-                                    onNavigateToPayment()
                                 }
+                            } else if (orderViewModel.validateOrderForm(requireTableNumber = true)) {
+                                onNavigateToPayment()
                             }
                         }
                     )
@@ -235,9 +233,7 @@ fun ChooseOutletScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                orderViewModel.repository.selectOutlet(
-                                    outlet
-                                )
+                                orderViewModel.selectOutlet(outlet)
                             },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
@@ -265,9 +261,7 @@ fun ChooseOutletScreen(
                             RadioButton(
                                 selected = isSelected,
                                 onClick = {
-                                    orderViewModel.repository.selectOutlet(
-                                        outlet
-                                    )
+                                    orderViewModel.selectOutlet(outlet)
                                 },
                                 colors = RadioButtonDefaults.colors(
                                     selectedColor = MaterialTheme.colorScheme.primary
@@ -345,9 +339,10 @@ fun ChooseOutletScreen(
                             value = orderViewModel.tableNumberInput,
                             onValueChange = {
                                 orderViewModel.tableNumberInput = it
+                                orderViewModel.tableError = null
                             },
                             label = "Nomor Meja",
-                            placeholder = "Contoh: A-12",
+                            placeholder = "Contoh: A-01",
                             errorMessage = orderViewModel.tableError
                         )
 
