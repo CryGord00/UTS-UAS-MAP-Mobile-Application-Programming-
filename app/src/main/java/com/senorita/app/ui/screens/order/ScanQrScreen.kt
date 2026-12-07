@@ -9,7 +9,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -18,7 +20,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -29,29 +33,38 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Observer
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.util.concurrent.ListenableFuture
 import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.repository.SenoritaRepository
+import com.senorita.app.ui.theme.ErrorRed
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.theme.SuccessGreen
 import com.senorita.app.ui.viewmodel.OrderViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val CAMERA_PERMISSION_PREFERENCES = "camera_permission_preferences"
 private const val CAMERA_PERMISSION_REQUESTED_KEY = "camera_permission_requested"
+private const val DUPLICATE_SCAN_DEBOUNCE_MS = 2000L
+private const val INVALID_FEEDBACK_RESET_MS = 2500L
 
 private enum class CameraPermissionStatus {
     GRANTED,
@@ -66,25 +79,41 @@ private enum class CameraPreviewStatus {
     ERROR
 }
 
+private sealed interface ScanFeedbackState {
+    data object Scanning : ScanFeedbackState
+    data class Success(val tableNumber: String) : ScanFeedbackState
+    data class Error(val message: String) : ScanFeedbackState
+}
+
 @Composable
 fun ScanQrScreen(
     orderViewModel: OrderViewModel,
     onBackClick: () -> Unit,
     onScanComplete: () -> Unit
 ) {
-    var tableNumber by rememberSaveable { mutableStateOf("") }
+    var tableNumber by rememberSaveable { mutableStateOf(orderViewModel.tableNumberInput) }
+    var scanFeedback by remember { mutableStateOf<ScanFeedbackState>(ScanFeedbackState.Scanning) }
+    var lastRawScan by remember { mutableStateOf<String?>(null) }
+    var lastScanTimestamp by remember { mutableLongStateOf(0L) }
+
     val context = LocalContext.current
+    val isPreview = LocalInspectionMode.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val hapticFeedback = LocalHapticFeedback.current
     val permissionPreferences = remember(context) {
         context.getSharedPreferences(CAMERA_PERMISSION_PREFERENCES, Context.MODE_PRIVATE)
     }
 
-    var cameraPermissionGranted by remember(context) {
+    var cameraPermissionGranted by remember(context, isPreview) {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
+            if (isPreview) {
+                false
+            } else {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
         )
     }
     var permissionRequestedBefore by remember(context) {
@@ -109,27 +138,38 @@ fun ScanQrScreen(
         permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    // Ask on first entry. If the user denies, the screen below explains how to retry or
-    // open Settings when Android no longer allows another permission prompt.
-    LaunchedEffect(cameraPermissionGranted, permissionRequestedBefore) {
-        if (!cameraPermissionGranted && !permissionRequestedBefore && !permissionRequestInProgress) {
+    // Ask on first entry
+    LaunchedEffect(cameraPermissionGranted, permissionRequestedBefore, isPreview) {
+        if (!isPreview && !cameraPermissionGranted && !permissionRequestedBefore && !permissionRequestInProgress) {
             requestCameraPermission()
         }
     }
 
-    // Re-check permission when returning from Settings after a permanent denial.
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                cameraPermissionGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
-                permissionCheckVersion++
-            }
+    // Auto-reset error message so user can continue scanning cleanly
+    LaunchedEffect(scanFeedback) {
+        if (scanFeedback is ScanFeedbackState.Error) {
+            delay(INVALID_FEEDBACK_RESET_MS)
+            scanFeedback = ScanFeedbackState.Scanning
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Recheck permission when returning from Settings after a permanent denial.
+    DisposableEffect(lifecycleOwner, context, isPreview) {
+        if (isPreview) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    cameraPermissionGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    permissionCheckVersion++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
     }
 
     val cameraPermissionStatus = remember(
@@ -148,14 +188,44 @@ fun ScanQrScreen(
     }
 
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
     var previewStatus by remember { mutableStateOf(CameraPreviewStatus.INITIALIZING) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewRetryCount by remember { mutableIntStateOf(0) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
 
-    LaunchedEffect(cameraPermissionGranted, previewRetryCount) {
-        if (!cameraPermissionGranted) {
+    val onQrDetectedCallback by rememberUpdatedState(newValue = { rawValue: String ->
+        val now = System.currentTimeMillis()
+        val isDuplicateWithinCooldown =
+            rawValue == lastRawScan && now - lastScanTimestamp < DUPLICATE_SCAN_DEBOUNCE_MS
+        if (!isDuplicateWithinCooldown) {
+            lastRawScan = rawValue
+            lastScanTimestamp = now
+
+            when (val result = TableQrParser.parse(rawValue)) {
+                is TableQrParseResult.Valid -> {
+                    val shouldVibrate = tableNumber != result.tableNumber ||
+                        scanFeedback !is ScanFeedbackState.Success
+                    tableNumber = result.tableNumber
+                    orderViewModel.setTableFromScan(result.tableNumber)
+                    scanFeedback = ScanFeedbackState.Success(result.tableNumber)
+                    if (shouldVibrate) {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                }
+                is TableQrParseResult.Invalid -> {
+                    scanFeedback = ScanFeedbackState.Error(result.reason)
+                }
+            }
+        }
+    })
+
+    LaunchedEffect(cameraPermissionGranted, previewRetryCount, isPreview) {
+        if (isPreview || !cameraPermissionGranted) {
             cameraProvider = null
+            boundCamera = null
+            hasFlashUnit = false
             previewStatus = CameraPreviewStatus.INITIALIZING
             previewError = null
             return@LaunchedEffect
@@ -168,18 +238,39 @@ fun ScanQrScreen(
                 .await(ContextCompat.getMainExecutor(context))
         } catch (exception: Exception) {
             cameraProvider = null
+            boundCamera = null
+            hasFlashUnit = false
             previewStatus = CameraPreviewStatus.ERROR
             previewError = exception.localizedMessage ?: "Kamera tidak dapat dimulai."
+        }
+    }
+
+    LaunchedEffect(boundCamera, orderViewModel.isFlashOn) {
+        val camera = boundCamera ?: return@LaunchedEffect
+        if (camera.cameraInfo.hasFlashUnit()) {
+            camera.cameraControl.enableTorch(orderViewModel.isFlashOn)
         }
     }
 
     DisposableEffect(cameraProvider, previewView, lifecycleOwner, cameraPermissionGranted, previewRetryCount) {
         val provider = cameraProvider
         val view = previewView
-        if (!cameraPermissionGranted || provider == null || view == null) {
+        if (isPreview || !cameraPermissionGranted || provider == null || view == null) {
             onDispose { }
         } else {
             val previewUseCase = Preview.Builder().build()
+            val analysisExecutor = Executors.newSingleThreadExecutor()
+            val qrAnalyzer = TableQrCodeAnalyzer(
+                callbackExecutor = ContextCompat.getMainExecutor(context),
+                onQrDetected = { rawValue -> onQrDetectedCallback(rawValue) }
+            )
+            val imageAnalysisUseCase = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+                .apply {
+                    setAnalyzer(analysisExecutor, qrAnalyzer)
+                }
+
             var isBound = false
             val streamObserver = Observer<PreviewView.StreamState> { streamState ->
                 if (streamState == PreviewView.StreamState.STREAMING) {
@@ -192,27 +283,56 @@ fun ScanQrScreen(
             view.previewStreamState.observe(lifecycleOwner, streamObserver)
 
             try {
+                val cameraSelector = when {
+                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> throw IllegalStateException("Perangkat tidak memiliki kamera yang tersedia.")
+                }
+
                 previewUseCase.setSurfaceProvider(view.surfaceProvider)
-                provider.bindToLifecycle(
+                provider.unbindAll()
+                val camera = provider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    previewUseCase
+                    cameraSelector,
+                    previewUseCase,
+                    imageAnalysisUseCase
                 )
+                boundCamera = camera
+                hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                if (hasFlashUnit && orderViewModel.isFlashOn) {
+                    camera.cameraControl.enableTorch(true)
+                }
                 isBound = true
                 previewStatus = CameraPreviewStatus.INITIALIZING
             } catch (exception: Exception) {
+                boundCamera = null
+                hasFlashUnit = false
                 previewStatus = CameraPreviewStatus.ERROR
                 previewError = exception.localizedMessage ?: "Kamera tidak dapat dimulai."
             }
 
             onDispose {
                 view.previewStreamState.removeObserver(streamObserver)
+                boundCamera?.takeIf { it.cameraInfo.hasFlashUnit() }?.cameraControl?.enableTorch(false)
+                orderViewModel.isFlashOn = false
+                boundCamera = null
+                hasFlashUnit = false
+                imageAnalysisUseCase.clearAnalyzer()
                 if (isBound) {
-                    provider.unbind(previewUseCase)
+                    provider.unbind(previewUseCase, imageAnalysisUseCase)
                 }
+                qrAnalyzer.close()
+                analysisExecutor.shutdown()
             }
         }
     }
+
+    val frameBorderColor = when (scanFeedback) {
+        is ScanFeedbackState.Success -> SuccessGreen
+        is ScanFeedbackState.Error -> ErrorRed
+        ScanFeedbackState.Scanning -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val frameBorderWidth = if (scanFeedback == ScanFeedbackState.Scanning) 2.dp else 3.dp
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -241,7 +361,8 @@ fun ScanQrScreen(
                     color = MaterialTheme.colorScheme.onPrimary
                 )
                 IconButton(
-                    onClick = { orderViewModel.isFlashOn = !orderViewModel.isFlashOn }
+                    onClick = { orderViewModel.isFlashOn = !orderViewModel.isFlashOn },
+                    enabled = hasFlashUnit && previewStatus == CameraPreviewStatus.READY
                 ) {
                     Icon(
                         imageVector = if (orderViewModel.isFlashOn) {
@@ -250,7 +371,11 @@ fun ScanQrScreen(
                             Icons.Filled.FlashOff
                         },
                         contentDescription = "Flashlight",
-                        tint = MaterialTheme.colorScheme.onPrimary
+                        tint = if (hasFlashUnit && previewStatus == CameraPreviewStatus.READY) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.45f)
+                        }
                     )
                 }
             }
@@ -328,25 +453,14 @@ fun ScanQrScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .border(
-                                    width = 2.dp,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    width = frameBorderWidth,
+                                    color = frameBorderColor,
                                     shape = RoundedCornerShape(24.dp)
                                 )
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = "Arahkan kamera ke QR di atas meja",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    ScanStatusBadge(feedback = scanFeedback)
                 }
             }
 
@@ -382,9 +496,15 @@ fun ScanQrScreen(
                         )
                         OutlinedTextField(
                             value = tableNumber,
-                            onValueChange = { tableNumber = it },
+                            onValueChange = { updated ->
+                                tableNumber = updated
+                                val successState = scanFeedback as? ScanFeedbackState.Success
+                                if (successState != null && successState.tableNumber != updated.trim().uppercase()) {
+                                    scanFeedback = ScanFeedbackState.Scanning
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Contoh: A-12") },
+                            placeholder = { Text("Contoh: A-01") },
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,
                             leadingIcon = {
@@ -393,6 +513,27 @@ fun ScanQrScreen(
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
+                            },
+                            trailingIcon = if (scanFeedback is ScanFeedbackState.Success) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Hasil scan QR",
+                                        tint = SuccessGreen
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            supportingText = if (scanFeedback is ScanFeedbackState.Success) {
+                                {
+                                    Text(
+                                        text = "Terisi otomatis dari hasil scan QR meja",
+                                        color = SuccessGreen
+                                    )
+                                }
+                            } else {
+                                null
                             }
                         )
                     }
@@ -417,6 +558,67 @@ fun ScanQrScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanStatusBadge(feedback: ScanFeedbackState) {
+    val backgroundColor = when (feedback) {
+        is ScanFeedbackState.Success -> SuccessGreen.copy(alpha = 0.24f)
+        is ScanFeedbackState.Error -> ErrorRed.copy(alpha = 0.28f)
+        ScanFeedbackState.Scanning -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(50.dp),
+        color = backgroundColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (feedback) {
+                is ScanFeedbackState.Success -> {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = Color(0xFFA5D6A7),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Meja ${feedback.tableNumber} berhasil dipindai",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                is ScanFeedbackState.Error -> {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = Color(0xFFFFCDD2),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = feedback.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                ScanFeedbackState.Scanning -> {
+                    Text(
+                        text = "Arahkan kamera ke QR di atas meja",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }

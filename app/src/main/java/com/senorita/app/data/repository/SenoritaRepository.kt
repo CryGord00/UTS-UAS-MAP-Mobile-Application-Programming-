@@ -150,6 +150,9 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     fun getOutlets(): List<Outlet> = _outlets.value
 
     fun selectOutlet(outlet: Outlet) {
+        if (_selectedOutlet.value.id != outlet.id) {
+            _selectedTableNumber.value = ""
+        }
         _selectedOutlet.value = outlet
     }
 
@@ -206,6 +209,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     fun clearCart() {
         _cartItems.value = emptyList()
         _appliedVoucher.value = null
+        _selectedTableNumber.value = ""
     }
 
     fun applyVoucher(reward: Reward?) {
@@ -373,6 +377,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     suspend fun signOut() = withContext(Dispatchers.IO) {
         runCatching { SupabaseManager.auth.signOut() }
         preferencesManager.logout()
+        clearCart()
         _orders.value = MockData.initialOrders
     }
 

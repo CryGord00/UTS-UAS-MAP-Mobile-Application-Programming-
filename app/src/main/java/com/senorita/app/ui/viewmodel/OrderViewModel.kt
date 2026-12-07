@@ -39,7 +39,20 @@ class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
         tableNumberInput = selectedTableNumber.value
     }
 
-    fun validateOrderForm(): Boolean {
+    fun selectOutlet(outlet: Outlet) {
+        if (selectedOutlet.value.id != outlet.id) {
+            clearTableSelection()
+        }
+        repository.selectOutlet(outlet)
+    }
+
+    fun clearTableSelection() {
+        tableNumberInput = ""
+        tableError = null
+        repository.setTableNumber("")
+    }
+
+    fun validateOrderForm(requireTableNumber: Boolean = true): Boolean {
         var isValid = true
 
         if (customerNameInput.isBlank()) {
@@ -62,15 +75,15 @@ class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
             phoneError = null
         }
 
-        if (selectedOrderType.value == OrderType.DINE_IN && tableNumberInput.isBlank()) {
-            tableError = "Nomor meja wajib diisi/dican"
+        if (requireTableNumber && selectedOrderType.value == OrderType.DINE_IN && tableNumberInput.isBlank()) {
+            tableError = "Nomor meja wajib diisi/discan"
             isValid = false
         } else {
             tableError = null
         }
 
-        if (isValid) {
-            repository.setTableNumber(tableNumberInput)
+        if (isValid && tableNumberInput.isNotBlank()) {
+            repository.setTableNumber(tableNumberInput.trim())
         }
 
         return isValid
@@ -78,12 +91,22 @@ class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
 
     fun setTableFromScan(tableNum: String) {
         tableNumberInput = tableNum
+        tableError = null
         repository.setTableNumber(tableNum)
     }
 
     fun submitOrder(): Order {
         check(selectedPaymentMethod.isNotBlank()) { "Pilih metode pembayaran terlebih dahulu" }
-        return repository.createOrder(selectedPaymentMethod)
+        val order = repository.createOrder(selectedPaymentMethod)
+        resetOrderSelection()
+        return order
+    }
+
+    private fun resetOrderSelection() {
+        tableNumberInput = ""
+        tableError = null
+        selectedPaymentMethod = ""
+        isFlashOn = false
     }
 
     fun getOrderById(orderId: String): Order? {
