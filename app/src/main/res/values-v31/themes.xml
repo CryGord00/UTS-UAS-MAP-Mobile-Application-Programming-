@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SENORITA" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/purple_primary</item>
+        <item name="colorPrimaryVariant">@color/purple_dark</item>
+        <item name="colorSecondary">@color/pink_accent</item>
+        <item name="android:statusBarColor">@color/purple_primary</item>
+        <item name="android:windowBackground">@color/purple_primary</item>
+        <item name="android:windowSplashScreenBackground">@color/purple_primary</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_senorita_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/white</item>
+    </style>
+</resources>

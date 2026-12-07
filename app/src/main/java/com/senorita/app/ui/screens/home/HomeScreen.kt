@@ -78,7 +78,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.primary)
-                .padding(top = 20.dp, bottom = 22.dp)
+                .statusBarsPadding()
+                .padding(top = 16.dp, bottom = 22.dp)
         ) {
             Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Row(

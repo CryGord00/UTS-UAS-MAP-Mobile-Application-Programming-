@@ -64,6 +64,7 @@ fun MenuListScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
             .padding(top = 18.dp)
     ) {
         Text(

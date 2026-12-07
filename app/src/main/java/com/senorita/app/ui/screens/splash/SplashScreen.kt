@@ -33,7 +33,7 @@ fun SplashScreen(
     checkSession: suspend () -> Boolean,
     onNavigateNext: (Boolean) -> Unit
 ) {
-    val scale = remember { Animatable(0f) }
+    val scale = remember { Animatable(0.85f) }
     val currentCheckSession by rememberUpdatedState(checkSession)
     val currentOnNavigateNext by rememberUpdatedState(onNavigateNext)
 
@@ -42,9 +42,9 @@ fun SplashScreen(
             val sessionDeferred = async { currentCheckSession() }
             scale.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 800)
+                animationSpec = tween(durationMillis = 450)
             )
-            delay(1200)
+            delay(1000)
             sessionDeferred.await()
         }
         currentOnNavigateNext(isLoggedIn)

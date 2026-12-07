@@ -1,15 +1,26 @@
 package com.senorita.app.ui.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.senorita.app.ui.screens.auth.LoginScreen
 import com.senorita.app.ui.screens.auth.AuthRequiredScreen
@@ -60,7 +71,25 @@ fun SenoritaNavGraph(
         }
     }
 
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val hasDarkStatusBarBackground = currentRoute in setOf(
+        Screen.Splash.route,
+        Screen.Home.route,
+        Screen.ScanQr.route
+    )
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !hasDarkStatusBarBackground
+            insetsController.isAppearanceLightNavigationBars = true
+        }
+    }
+
     Scaffold(
+        contentWindowInsets = WindowInsets.navigationBars,
         bottomBar = {
             SenoritaBottomBar(
                 navController = navController,
@@ -69,10 +98,13 @@ fun SenoritaNavGraph(
             )
         }
     ) { innerPadding ->
+        val bottomPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
         NavHost(
             navController = navController,
             startDestination = Screen.Splash.route,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier
+                .padding(bottomPadding)
+                .consumeWindowInsets(bottomPadding)
         ) {
             composable(Screen.Splash.route) {
                 SplashScreen(
@@ -368,4 +400,10 @@ fun SenoritaNavGraph(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
