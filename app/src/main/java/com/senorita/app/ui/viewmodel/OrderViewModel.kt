@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import com.senorita.app.data.local.db.SyncStatus
+import com.senorita.app.data.local.db.SyncStatusSummary
+import com.senorita.app.data.model.NotificationItem
 import com.senorita.app.data.model.Order
 import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.model.Outlet
@@ -13,7 +16,11 @@ import kotlinx.coroutines.flow.StateFlow
 class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
 
     val orders: StateFlow<List<Order>> = repository.orders
+    val orderSyncStatuses: StateFlow<Map<String, SyncStatus>> = repository.orderSyncStatuses
+    val syncStatusSummary: StateFlow<SyncStatusSummary> = repository.syncStatusSummary
+    val isRefreshing: StateFlow<Boolean> = repository.isRefreshing
     val outlets: StateFlow<List<Outlet>> = repository.outlets
+    val notifications: StateFlow<List<NotificationItem>> = repository.notifications
     val selectedOutlet: StateFlow<Outlet> = repository.selectedOutlet
     val selectedOrderType: StateFlow<OrderType> = repository.selectedOrderType
     val selectedTableNumber: StateFlow<String> = repository.selectedTableNumber
@@ -111,5 +118,29 @@ class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
 
     fun getOrderById(orderId: String): Order? {
         return repository.getOrderById(orderId)
+    }
+
+    fun completeOrder(orderId: String) {
+        repository.completeOrder(orderId)
+    }
+
+    fun deleteOrder(orderId: String) {
+        repository.deleteOrder(orderId)
+    }
+
+    fun refreshData() {
+        repository.refreshAllData()
+    }
+
+    fun refreshOnResume() {
+        repository.refreshIfOnline()
+    }
+
+    fun markNotificationAsRead(notificationId: String) {
+        repository.markNotificationAsRead(notificationId)
+    }
+
+    fun markAllNotificationsAsRead() {
+        repository.markAllNotificationsAsRead()
     }
 }

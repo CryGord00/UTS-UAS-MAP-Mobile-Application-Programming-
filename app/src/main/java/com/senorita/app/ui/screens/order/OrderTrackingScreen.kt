@@ -14,7 +14,11 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,8 +28,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.PreferencesManager
+import com.senorita.app.data.local.db.SyncStatus
+import com.senorita.app.data.model.OrderStatus
 import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.repository.SenoritaRepository
+import com.senorita.app.ui.components.OrderSyncChip
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaOutlinedButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
@@ -40,7 +47,39 @@ fun OrderTrackingScreen(
     onNavigateToHome: () -> Unit = {},
     onNavigateToReceipt: (String) -> Unit = {}
 ) {
-    val order = orderViewModel.getOrderById(orderId)
+    val orders by orderViewModel.orders.collectAsState()
+    val orderSyncStatuses by orderViewModel.orderSyncStatuses.collectAsState()
+    val order = orders.find { it.id == orderId }
+    val syncStatus = orderSyncStatuses[orderId] ?: SyncStatus.SYNCED
+    var showCancelDialog by remember { mutableStateOf(false) }
+
+    if (showCancelDialog && order != null) {
+        AlertDialog(
+            onDismissRequest = { showCancelDialog = false },
+            title = { Text("Batalkan Pesanan?") },
+            text = {
+                Text(
+                    text = "Pesanan #${order.id} akan dibatalkan dan dihapus dari daftar pesanan serta disinkronkan ke server."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelDialog = false
+                        orderViewModel.deleteOrder(order.id)
+                        onBackClick()
+                    }
+                ) {
+                    Text("Ya, Batalkan", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDialog = false }) {
+                    Text("Tidak")
+                }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -83,17 +122,24 @@ fun OrderTrackingScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "PESANAN  #${order.id}",
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "PESANAN  #${order.id}",
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                            OrderSyncChip(syncStatus = syncStatus)
                         }
 
                         Text(
@@ -372,6 +418,19 @@ fun OrderTrackingScreen(
                     text = "Kembali ke Beranda",
                     onClick = onNavigateToHome
                 )
+
+                if (order.status != OrderStatus.COMPLETED && order.status != OrderStatus.CANCELLED) {
+                    TextButton(
+                        onClick = { showCancelDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Batalkan & Hapus Pesanan",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
             }

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,11 +31,13 @@ import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.components.SenoritaOutlinedButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
+import com.senorita.app.ui.components.SyncStatusBanner
 import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.ProfileViewModel
 import java.text.NumberFormat
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     profileViewModel: ProfileViewModel,
@@ -49,7 +52,10 @@ fun ProfileScreen(
     }
 
     val profile = profileViewModel.userProfile
+    val syncStatus by profileViewModel.syncStatusSummary.collectAsState()
+    val isRefreshing by profileViewModel.isRefreshing.collectAsState()
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showHelpCenterDialog by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val shapes = MaterialTheme.shapes
@@ -80,16 +86,27 @@ fun ProfileScreen(
              }
         }
     ) { paddingValues ->
-        Column(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { profileViewModel.refreshAllData() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .background(MaterialTheme.colorScheme.background)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Card(
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                SyncStatusBanner(
+                    summary = syncStatus,
+                    onRefreshClick = { profileViewModel.refreshAllData() }
+                )
+
+                Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -214,9 +231,8 @@ fun ProfileScreen(
                     ProfileOptionItem(
                         icon = Icons.AutoMirrored.Filled.HelpOutline,
                         title = "Help Center",
-                        onClick = {},
-                        enabled = false
-                        )
+                        onClick = { showHelpCenterDialog = true }
+                    )
                 }
             }
 
@@ -227,6 +243,40 @@ fun ProfileScreen(
                 onClick = { showLogoutDialog = true }
             )
         }
+        }
+    }
+
+    if (showHelpCenterDialog) {
+        AlertDialog(
+            onDismissRequest = { showHelpCenterDialog = false },
+            title = { Text("Help Center SENORITA") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Pemesanan Dine-In: Pilih outlet lalu scan QR di meja atau masukkan nomor meja.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Mode Offline: Menu, outlet, dan pesanan tetap tersimpan di perangkat dan akan tersinkron otomatis saat internet kembali.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Poin Rewards: Dapatkan 10 poin setiap kelipatan transaksi Rp 10.000.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Layanan Bantuan: cs@senorita.id · Jam operasional 09.00 - 22.00 WIB",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHelpCenterDialog = false }) {
+                    Text("Tutup")
+                }
+            }
+        )
     }
 
     if (showLogoutDialog) {

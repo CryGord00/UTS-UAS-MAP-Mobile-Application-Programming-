@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.senorita.app.data.model.MenuItem
 import com.senorita.app.data.repository.SenoritaRepository
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class MenuViewModel(private val repository: SenoritaRepository) : ViewModel() {
@@ -17,6 +18,7 @@ class MenuViewModel(private val repository: SenoritaRepository) : ViewModel() {
 
     var menuList by mutableStateOf(repository.getMenuItems())
         private set
+    val isRefreshing: StateFlow<Boolean> = repository.isRefreshing
 
     init {
         viewModelScope.launch {
@@ -27,7 +29,7 @@ class MenuViewModel(private val repository: SenoritaRepository) : ViewModel() {
     }
 
     fun refreshMenuItems() {
-        repository.fetchMenuItemsFromSupabase()
+        repository.refreshAllData()
     }
 
     // Detail & Custom Order Selection State
@@ -39,6 +41,18 @@ class MenuViewModel(private val repository: SenoritaRepository) : ViewModel() {
     var selectedAddOns by mutableStateOf<List<Pair<String, Double>>>(emptyList())
     var specialNotes by mutableStateOf("")
     var quantity by mutableIntStateOf(1)
+
+    fun getCategories(): List<String> {
+        val preferredOrder = listOf("Appetizer", "Main Course", "Snack", "Beverages", "Dessert")
+        val existing = menuList.map { it.category }.distinct()
+        val ordered = preferredOrder.filter { it in existing } + existing.filterNot { it in preferredOrder }.sorted()
+        val categories = mutableListOf("Semua")
+        categories.addAll(ordered)
+        if (menuList.any { it.isPromo }) {
+            categories.add("Promo")
+        }
+        return categories
+    }
 
     fun getFilteredMenuItems(): List<MenuItem> {
         return menuList.filter { item ->

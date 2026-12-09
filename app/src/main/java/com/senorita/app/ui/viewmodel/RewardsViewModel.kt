@@ -51,6 +51,11 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
             )
             pointTransactions.add(0, newTransaction)
             preferencesManager.savePointTransactions(pointTransactions)
+            repository.addNotification(
+                title = "Voucher ${reward.title} Aktif",
+                message = "Kamu berhasil menukarkan ${reward.pointsCost} poin. Gunakan voucher saat checkout!",
+                type = "Promo"
+            )
 
             redemptionMessage = "Berhasil menukarkan ${reward.pointsCost} poin untuk ${reward.title}!"
             true

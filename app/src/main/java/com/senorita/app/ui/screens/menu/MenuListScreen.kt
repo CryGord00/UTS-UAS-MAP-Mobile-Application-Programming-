@@ -7,15 +7,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +39,7 @@ import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.MenuViewModel
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MenuListScreen(
     menuViewModel: MenuViewModel? = null,
@@ -46,6 +51,8 @@ fun MenuListScreen(
     var localSearchQuery by remember(menuViewModel) { mutableStateOf("") }
     val menuListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val isRefreshing by (menuViewModel?.isRefreshing?.collectAsState()
+        ?: remember { mutableStateOf(false) })
     val searchQuery = menuViewModel?.searchQuery ?: localSearchQuery
     val filteredList = menuViewModel?.getFilteredMenuItems() ?: MockData.menuItems.filter { item ->
         val categoryMatches = selectedCategory == "Semua" ||
@@ -124,11 +131,14 @@ fun MenuListScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        val categories = remember(menuViewModel?.menuList) {
+            menuViewModel?.getCategories() ?: MockData.categories
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(MockData.categories) { category ->
+            items(categories) { category ->
                 val isSelected = selectedCategory == category
                 FilterChip(
                     selected = isSelected,
@@ -167,52 +177,59 @@ fun MenuListScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (filteredList.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Menu tidak ditemukan.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                state = menuListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                visibleCategories.forEach { category ->
-                    val categoryItems = groupedMenu[category].orEmpty()
-                    item(key = "header_$category") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = category,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { menuViewModel?.refreshMenuItems() },
+            modifier = Modifier.weight(1f)
+        ) {
+            if (filteredList.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Menu tidak ditemukan.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = menuListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    visibleCategories.forEach { category ->
+                        val categoryItems = groupedMenu[category].orEmpty()
+                        item(key = "header_$category") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Text(
-                                    text = categoryItems.size.toString(),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = category,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                                    Text(
+                                        text = categoryItems.size.toString(),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
-                    }
-                    items(categoryItems, key = { it.id }) { item ->
-                        MenuItemHorizontalCard(item = item) {
-                            onNavigateToDetail(item.id)
+                        items(categoryItems, key = { it.id }) { item ->
+                            MenuItemHorizontalCard(item = item) {
+                                onNavigateToDetail(item.id)
+                            }
                         }
                     }
                 }

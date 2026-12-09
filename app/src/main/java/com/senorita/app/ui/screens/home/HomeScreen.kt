@@ -14,8 +14,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -29,15 +31,22 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.MockData
+import com.senorita.app.data.local.db.SyncStatusSummary
 import com.senorita.app.data.model.MenuItem
+import com.senorita.app.ui.components.SyncStatusHeaderChip
 import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.MenuViewModel
+import com.senorita.app.ui.viewmodel.OrderViewModel
 import com.senorita.app.ui.viewmodel.ProfileViewModel
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     menuViewModel: MenuViewModel? = null,
     profileViewModel: ProfileViewModel? = null,
+    orderViewModel: OrderViewModel? = null,
+    isGuest: Boolean = false,
     onNavigateToMenu: () -> Unit = {},
     onNavigateToDetail: (String) -> Unit = {},
     onNavigateToOutletLocation: () -> Unit = {},
@@ -48,13 +57,26 @@ fun HomeScreen(
         profileViewModel?.refreshProfile()
     }
 
-    val userName = profileViewModel?.userProfile?.name
-        ?.trim()
-        ?.split(Regex("\\s+"))
-        ?.firstOrNull()
-        ?.ifBlank { "Pengguna" }
-        ?: "Pengguna"
-    val hasUnreadNotifications = MockData.notifications.any { !it.isRead }
+    val userName = if (isGuest) {
+        "Tamu"
+    } else {
+        profileViewModel?.userProfile?.name
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull()
+            ?.ifBlank { "Pengguna" }
+            ?: "Pengguna"
+    }
+    val notifications by (orderViewModel?.notifications?.collectAsState()
+        ?: remember { androidx.compose.runtime.mutableStateOf(MockData.notifications.toList()) })
+    val hasUnreadNotifications = notifications.any { !it.isRead }
+    val selectedOutlet by (orderViewModel?.selectedOutlet?.collectAsState()
+        ?: remember { androidx.compose.runtime.mutableStateOf(MockData.outlets.first()) })
+    val outletLabel = "${selectedOutlet.name.removePrefix("SENORITA ")} · ${String.format(Locale.US, "%.1f", selectedOutlet.distanceKm)} km"
+    val syncStatus by (profileViewModel?.syncStatusSummary?.collectAsState()
+        ?: remember { androidx.compose.runtime.mutableStateOf(SyncStatusSummary()) })
+    val isRefreshing by (profileViewModel?.isRefreshing?.collectAsState()
+        ?: remember { androidx.compose.runtime.mutableStateOf(false) })
     val promoListState = rememberLazyListState()
     val activePromo by remember {
         derivedStateOf { promoListState.firstVisibleItemIndex.coerceIn(PROMOS.indices) }
@@ -68,12 +90,17 @@ fun HomeScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { profileViewModel?.refreshAllData() },
+        modifier = Modifier.fillMaxSize()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,24 +126,35 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = .14f))
-                                .clickable { onNavigateToOutletLocation() }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocationOn,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Gading Serpong · 1.2 km",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = .14f))
+                                    .clickable { onNavigateToOutletLocation() }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = outletLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SyncStatusHeaderChip(
+                                summary = syncStatus,
+                                onClick = { profileViewModel?.refreshAllData() }
                             )
                         }
                     }
@@ -155,7 +193,16 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 itemsIndexed(PROMOS) { _, promo ->
-                    PromoSlide(promo = promo, onClick = onNavigateToMenu)
+                    PromoSlide(
+                        promo = promo,
+                        onClick = {
+                            if (promo.eyebrow.contains("REWARDS", ignoreCase = true)) {
+                                onNavigateToRewards()
+                            } else {
+                                onNavigateToMenu()
+                            }
+                        }
+                    )
                 }
             }
             Row(
@@ -278,6 +325,7 @@ fun HomeScreen(
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+        }
     }
 }
 

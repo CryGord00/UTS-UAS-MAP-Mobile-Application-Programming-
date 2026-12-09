@@ -26,8 +26,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val preferencesManager = PreferencesManager(applicationContext)
-        val repository = SenoritaRepository(preferencesManager)
+        val repository = SenoritaRepository.getInstance(applicationContext)
         val authViewModel = AuthViewModel(repository)
         val menuViewModel = MenuViewModel(repository)
         val cartViewModel = CartViewModel(repository)

@@ -35,8 +35,10 @@ import com.senorita.app.ui.viewmodel.MenuViewModel
 fun MenuDetailScreen(
     itemId: String,
     menuViewModel: MenuViewModel,
+    isGuest: Boolean = false,
     onBackClick: () -> Unit,
-    onAddToCartSuccess: () -> Unit
+    onAddToCartSuccess: () -> Unit,
+    onRequireLogin: () -> Unit = {}
 ) {
     LaunchedEffect(itemId) {
         menuViewModel.loadMenuItemDetail(itemId)
@@ -79,7 +81,9 @@ fun MenuDetailScreen(
 
                         Button(
                             onClick = {
-                                if (menuViewModel.addToCart()) {
+                                if (isGuest) {
+                                    onRequireLogin()
+                                } else if (menuViewModel.addToCart()) {
                                     onAddToCartSuccess()
                                 }
                             },
@@ -87,7 +91,10 @@ fun MenuDetailScreen(
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                         ) {
-                            Text("Tambah ke keranjang", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isGuest) "Masuk untuk memesan" else "Tambah ke keranjang",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

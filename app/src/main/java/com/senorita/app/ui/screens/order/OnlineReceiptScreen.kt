@@ -7,6 +7,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +35,8 @@ fun OnlineReceiptScreen(
     onBackClick: () -> Unit = {},
     onNavigateToHome: () -> Unit = {}
 ) {
-    val order = orderViewModel.getOrderById(orderId)
+    val orders by orderViewModel.orders.collectAsState()
+    val order = orders.find { it.id == orderId }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

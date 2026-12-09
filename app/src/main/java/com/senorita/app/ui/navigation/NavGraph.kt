@@ -10,12 +10,16 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -63,7 +67,6 @@ fun SenoritaNavGraph(
         }
     }
     val openAuthFromGate: (String) -> Unit = { route ->
-        authViewModel.isGuest = false
         authViewModel.resetFormErrors()
         navController.navigate(route) {
             popUpTo(Screen.AuthRequired.route) { inclusive = true }
@@ -79,6 +82,17 @@ fun SenoritaNavGraph(
         Screen.ScanQr.route
     )
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, orderViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                orderViewModel.refreshOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     if (!view.isInEditMode) {
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
@@ -204,6 +218,8 @@ fun SenoritaNavGraph(
                 HomeScreen(
                     menuViewModel = menuViewModel,
                     profileViewModel = profileViewModel,
+                    orderViewModel = orderViewModel,
+                    isGuest = authViewModel.isGuest,
                     onNavigateToMenu = { navController.navigate(Screen.MenuList.route) },
                     onNavigateToDetail = { itemId ->
                         navController.navigate(Screen.MenuDetail.createRoute(itemId))
@@ -231,6 +247,7 @@ fun SenoritaNavGraph(
                 MenuDetailScreen(
                     itemId = itemId,
                     menuViewModel = menuViewModel,
+                    isGuest = authViewModel.isGuest,
                     onBackClick = { navController.popBackStack() },
                     onAddToCartSuccess = {
                         val returnedToMenu = navController.popBackStack(
@@ -243,49 +260,86 @@ fun SenoritaNavGraph(
                                 launchSingleTop = true
                             }
                         }
+                    },
+                    onRequireLogin = {
+                        navController.navigate(Screen.AuthRequired.route) {
+                            launchSingleTop = true
+                        }
                     }
                 )
             }
 
             composable(Screen.Cart.route) {
-                CartScreen(
-                    cartViewModel = cartViewModel,
-                    onNavigateToChooseOutlet = { navController.navigate(Screen.ChooseOutlet.route) },
-                    onNavigateToMenu = { navController.navigate(Screen.MenuList.route) }
-                )
+                if (authViewModel.isGuest) {
+                    AuthRequiredScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onLoginClick = { openAuthFromGate(Screen.Login.route) },
+                        onRegisterClick = { openAuthFromGate(Screen.Register.route) }
+                    )
+                } else {
+                    CartScreen(
+                        cartViewModel = cartViewModel,
+                        onNavigateToChooseOutlet = { navController.navigate(Screen.ChooseOutlet.route) },
+                        onNavigateToMenu = { navController.navigate(Screen.MenuList.route) }
+                    )
+                }
             }
 
             composable(Screen.ChooseOutlet.route) {
-                ChooseOutletScreen(
-                    orderViewModel = orderViewModel,
-                    onBackClick = { navController.popBackStack() },
-                    onNavigateToScanQr = { navController.navigate(Screen.ScanQr.route) },
-                    onNavigateToPayment = { navController.navigate(Screen.Payment.route) }
-                )
+                if (authViewModel.isGuest) {
+                    AuthRequiredScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onLoginClick = { openAuthFromGate(Screen.Login.route) },
+                        onRegisterClick = { openAuthFromGate(Screen.Register.route) }
+                    )
+                } else {
+                    ChooseOutletScreen(
+                        orderViewModel = orderViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onNavigateToScanQr = { navController.navigate(Screen.ScanQr.route) },
+                        onNavigateToPayment = { navController.navigate(Screen.Payment.route) }
+                    )
+                }
             }
 
             composable(Screen.ScanQr.route) {
-                ScanQrScreen(
-                    orderViewModel = orderViewModel,
-                    onBackClick = { navController.popBackStack() },
-                    onScanComplete = {
-                        navController.popBackStack()
-                        navController.navigate(Screen.Payment.route)
-                    }
-                )
+                if (authViewModel.isGuest) {
+                    AuthRequiredScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onLoginClick = { openAuthFromGate(Screen.Login.route) },
+                        onRegisterClick = { openAuthFromGate(Screen.Register.route) }
+                    )
+                } else {
+                    ScanQrScreen(
+                        orderViewModel = orderViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onScanComplete = {
+                            navController.popBackStack()
+                            navController.navigate(Screen.Payment.route)
+                        }
+                    )
+                }
             }
 
             composable(Screen.Payment.route) {
-                PaymentScreen(
-                    cartViewModel = cartViewModel,
-                    orderViewModel = orderViewModel,
-                    onBackClick = { navController.popBackStack() },
-                    onPaymentSuccess = { newOrderId ->
-                        navController.navigate(Screen.OrderTracking.createRoute(newOrderId)) {
-                            popUpTo(Screen.Home.route) { inclusive = false }
+                if (authViewModel.isGuest) {
+                    AuthRequiredScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onLoginClick = { openAuthFromGate(Screen.Login.route) },
+                        onRegisterClick = { openAuthFromGate(Screen.Register.route) }
+                    )
+                } else {
+                    PaymentScreen(
+                        cartViewModel = cartViewModel,
+                        orderViewModel = orderViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onPaymentSuccess = { newOrderId ->
+                            navController.navigate(Screen.OrderTracking.createRoute(newOrderId)) {
+                                popUpTo(Screen.Home.route) { inclusive = false }
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
 
             composable(
@@ -330,12 +384,20 @@ fun SenoritaNavGraph(
             }
 
             composable(Screen.OrderHistory.route) {
-                OrderHistoryScreen(
-                    orderViewModel = orderViewModel,
-                    onBackClick = { navController.popBackStack() },
-                    onNavigateToTracking = { id -> navController.navigate(Screen.OrderTracking.createRoute(id)) },
-                    onNavigateToReceipt = { id -> navController.navigate(Screen.OnlineReceipt.createRoute(id)) }
-                )
+                if (authViewModel.isGuest) {
+                    AuthRequiredScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onLoginClick = { openAuthFromGate(Screen.Login.route) },
+                        onRegisterClick = { openAuthFromGate(Screen.Register.route) }
+                    )
+                } else {
+                    OrderHistoryScreen(
+                        orderViewModel = orderViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onNavigateToTracking = { id -> navController.navigate(Screen.OrderTracking.createRoute(id)) },
+                        onNavigateToReceipt = { id -> navController.navigate(Screen.OnlineReceipt.createRoute(id)) }
+                    )
+                }
             }
 
             composable(Screen.Rewards.route) {
@@ -395,6 +457,7 @@ fun SenoritaNavGraph(
 
             composable(Screen.Notification.route) {
                 NotificationScreen(
+                    orderViewModel = orderViewModel,
                     onBackClick = { navController.popBackStack() }
                 )
             }

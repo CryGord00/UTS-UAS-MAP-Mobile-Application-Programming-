@@ -57,7 +57,7 @@ fun AuthRequiredScreen(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Masuk atau daftar untuk melihat rewards, mengumpulkan poin, dan mengelola profilmu.",
+                text = "Masuk atau daftar untuk memesan makanan, mengakses keranjang, melihat rewards, dan mengelola profilmu.",
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -68,7 +68,7 @@ fun AuthRequiredScreen(
             SenoritaOutlinedButton(text = "Daftar akun baru", onClick = onRegisterClick, height = 54.dp)
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Fitur Menu dan Keranjang tetap bisa kamu jelajahi sebagai tamu.",
+                text = "Sebagai tamu, kamu tetap bisa melihat daftar menu dan lokasi outlet.",
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

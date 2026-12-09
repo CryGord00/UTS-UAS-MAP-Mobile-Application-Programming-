@@ -1,14 +1,34 @@
 package com.senorita.app.data.repository
 
+import android.content.Context
 import android.util.Log
 import com.senorita.app.data.local.MockData
 import com.senorita.app.data.local.PreferencesManager
-import com.senorita.app.data.model.*
+import com.senorita.app.data.local.db.OrderEntity
+import com.senorita.app.data.local.db.SenoritaDatabase
+import com.senorita.app.data.local.db.SyncIndicatorState
+import com.senorita.app.data.local.db.SyncQueueEntity
+import com.senorita.app.data.local.db.SyncStatus
+import com.senorita.app.data.local.db.SyncStatusSummary
+import com.senorita.app.data.local.db.toDomain
+import com.senorita.app.data.local.db.toEntity
+import com.senorita.app.data.local.db.toSupabaseOrder
+import com.senorita.app.data.model.CartItem
+import com.senorita.app.data.model.MenuItem
+import com.senorita.app.data.model.NotificationItem
+import com.senorita.app.data.model.Order
+import com.senorita.app.data.model.OrderStatus
+import com.senorita.app.data.model.OrderType
+import com.senorita.app.data.model.Outlet
+import com.senorita.app.data.model.PointTransaction
+import com.senorita.app.data.model.Reward
 import com.senorita.app.data.remote.SupabaseManager
 import com.senorita.app.data.remote.model.SupabaseMenuItem
 import com.senorita.app.data.remote.model.SupabaseOrder
 import com.senorita.app.data.remote.model.SupabaseOutlet
 import com.senorita.app.data.remote.model.SupabaseProfile
+import com.senorita.app.data.sync.ConnectivityObserver
+import com.senorita.app.data.sync.SenoritaSyncWorker
 import io.github.jan.supabase.postgrest.query.Order as PostgrestOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,17 +37,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
+    private val appContext: Context = preferencesManager.appContext
+    private val database = SenoritaDatabase.getInstance(appContext)
+    private val menuDao = database.menuDao()
+    private val outletDao = database.outletDao()
+    private val orderDao = database.orderDao()
+    private val syncQueueDao = database.syncQueueDao()
+    private val notificationDao = database.notificationDao()
+    private val connectivityObserver = ConnectivityObserver(appContext)
+
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val syncMutex = Mutex()
 
     private val _menuItems = MutableStateFlow<List<MenuItem>>(MockData.menuItems)
     val menuItems: StateFlow<List<MenuItem>> = _menuItems.asStateFlow()
@@ -37,6 +71,9 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
     private val _orders = MutableStateFlow<List<Order>>(MockData.initialOrders)
     val orders: StateFlow<List<Order>> = _orders.asStateFlow()
+
+    private val _orderSyncStatuses = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
+    val orderSyncStatuses: StateFlow<Map<String, SyncStatus>> = _orderSyncStatuses.asStateFlow()
 
     private val _selectedOutlet = MutableStateFlow<Outlet>(MockData.outlets[0])
     val selectedOutlet: StateFlow<Outlet> = _selectedOutlet.asStateFlow()
@@ -53,91 +90,285 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     private val _appliedVoucher = MutableStateFlow<Reward?>(null)
     val appliedVoucher: StateFlow<Reward?> = _appliedVoucher.asStateFlow()
 
-    init {
-        // Fetch real-time menu items from Supabase, with automatic fallback to MockData
-        fetchMenuItemsFromSupabase()
-        fetchOutletsFromSupabase()
+    private val _notifications = MutableStateFlow<List<NotificationItem>>(emptyList())
+    val notifications: StateFlow<List<NotificationItem>> = _notifications.asStateFlow()
 
-        // Automatically complete active initial orders after 30 seconds
+    private val _isSyncing = MutableStateFlow(false)
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+    private val _lastSyncedAt = MutableStateFlow(preferencesManager.getLastSyncedAt())
+    private var lastAutoRefreshAttemptAt: Long = 0L
+
+    private val _syncStatusSummary = MutableStateFlow(
+        SyncStatusSummary(
+            state = if (connectivityObserver.checkIsOnline()) SyncIndicatorState.SYNCED else SyncIndicatorState.OFFLINE,
+            pendingCount = 0,
+            isOnline = connectivityObserver.checkIsOnline(),
+            lastSyncedAt = preferencesManager.getLastSyncedAt()
+        )
+    )
+    val syncStatusSummary: StateFlow<SyncStatusSummary> = _syncStatusSummary.asStateFlow()
+
+    init {
+        observeLocalDatabase()
+        observeSyncStatus()
+        initializeOfflineFirst()
+    }
+
+    private fun observeLocalDatabase() {
         repositoryScope.launch {
-            delay(30000L)
-            val updated = _orders.value.map { order ->
-                if (order.status != OrderStatus.COMPLETED && order.status != OrderStatus.CANCELLED) {
-                    order.copy(status = OrderStatus.COMPLETED)
-                } else {
-                    order
+            menuDao.observeAll().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    _menuItems.value = entities.map { it.toDomain() }
                 }
             }
-            _orders.value = updated
+        }
+
+        repositoryScope.launch {
+            outletDao.observeAll().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    val mapped = entities.map { it.toDomain() }
+                    _outlets.value = mapped
+                    val currentSelectedId = _selectedOutlet.value.id
+                    _selectedOutlet.value = mapped.find { it.id == currentSelectedId } ?: mapped.first()
+                }
+            }
+        }
+
+        repositoryScope.launch {
+            orderDao.observeVisibleOrders().collect { entities ->
+                _orders.value = entities.map { it.toDomain() }
+                _orderSyncStatuses.value = entities.associate { entity ->
+                    val status = runCatching { SyncStatus.valueOf(entity.syncStatus) }
+                        .getOrDefault(SyncStatus.SYNCED)
+                    entity.id to status
+                }
+            }
+        }
+
+        repositoryScope.launch {
+            notificationDao.observeAll().collect { entities ->
+                _notifications.value = entities.map { it.toDomain() }
+            }
+        }
+    }
+
+    private fun observeSyncStatus() {
+        repositoryScope.launch {
+            combine(
+                connectivityObserver.isOnline,
+                syncQueueDao.observePendingCount(),
+                _isSyncing,
+                _lastSyncedAt
+            ) { isOnline, pendingCount, isSyncing, lastSyncedAt ->
+                val state = when {
+                    !isOnline -> SyncIndicatorState.OFFLINE
+                    isSyncing -> SyncIndicatorState.SYNCING
+                    pendingCount > 0 -> SyncIndicatorState.PENDING
+                    else -> SyncIndicatorState.SYNCED
+                }
+                SyncStatusSummary(
+                    state = state,
+                    pendingCount = pendingCount,
+                    isOnline = isOnline,
+                    lastSyncedAt = lastSyncedAt
+                )
+            }.collect { summary ->
+                _syncStatusSummary.value = summary
+            }
+        }
+    }
+
+    private fun initializeOfflineFirst() {
+        SenoritaSyncWorker.schedulePeriodicSync(appContext)
+
+        repositoryScope.launch {
+            seedInitialLocalDataIfNeeded()
+
+            var wasOffline = !connectivityObserver.checkIsOnline()
+            if (!wasOffline) {
+                refreshRemoteAndSyncInternal()
+            } else if (syncQueueDao.getPendingCount() > 0) {
+                SenoritaSyncWorker.enqueue(appContext)
+            }
+
+            connectivityObserver.isOnline.collect { isOnline ->
+                if (isOnline && wasOffline) {
+                    Log.d(TAG, "Internet connection restored; triggering automatic sync & refresh.")
+                    refreshRemoteAndSyncInternal()
+                }
+                wasOffline = !isOnline
+            }
+        }
+
+        // Automatically complete initial active sample orders after 30 seconds
+        repositoryScope.launch {
+            delay(30000L)
+            val currentOrders = orderDao.getVisibleOrders()
+            currentOrders
+                .filter { it.id.startsWith("SNR-10") && it.status != OrderStatus.COMPLETED.name && it.status != OrderStatus.CANCELLED.name }
+                .forEach { entity ->
+                    orderDao.updateStatusAndSync(
+                        id = entity.id,
+                        status = OrderStatus.COMPLETED.name,
+                        syncStatus = SyncStatus.SYNCED.name,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+        }
+    }
+
+    private suspend fun seedInitialLocalDataIfNeeded() {
+        if (menuDao.count() == 0) {
+            menuDao.upsertAll(MockData.menuItems.map { it.toEntity() })
+        }
+        if (outletDao.count() == 0) {
+            outletDao.upsertAll(MockData.outlets.map { it.toEntity() })
+        }
+        if (orderDao.count() == 0) {
+            val now = System.currentTimeMillis()
+            orderDao.upsertAll(
+                MockData.initialOrders.map { order ->
+                    order.toEntity(
+                        userId = null,
+                        syncStatus = SyncStatus.SYNCED,
+                        updatedAt = now
+                    )
+                }
+            )
+        }
+        if (notificationDao.count() == 0) {
+            val baseTime = System.currentTimeMillis()
+            notificationDao.upsertAll(
+                MockData.notifications.mapIndexed { index, item ->
+                    item.toEntity(createdAt = baseTime - (index * 60_000L))
+                }
+            )
         }
     }
 
     fun fetchMenuItemsFromSupabase() {
         repositoryScope.launch {
-            try {
-                val remoteItems = SupabaseManager.postgrest["menu_items"]
-                    .select()
-                    .decodeList<SupabaseMenuItem>()
+            fetchMenuItemsFromSupabaseInternal()
+        }
+    }
 
-                if (remoteItems.isNotEmpty()) {
-                    val mapped = remoteItems.map { remote ->
-                        val localMatch = MockData.menuItems.find { it.id == remote.id }
-                        MenuItem(
-                            id = remote.id,
-                            name = remote.name,
-                            category = remote.category,
-                            price = remote.price,
-                            description = remote.description,
-                            rating = remote.rating,
-                            reviewCount = remote.reviewCount,
-                            iconEmoji = remote.iconEmoji,
-                            sizes = localMatch?.sizes ?: emptyList(),
-                            spicinessLevels = localMatch?.spicinessLevels ?: emptyList(),
-                            temperatureOptions = localMatch?.temperatureOptions ?: emptyList(),
-                            addOns = localMatch?.addOns ?: emptyList(),
-                            isPopular = remote.isPopular,
-                            isPromo = remote.isPromo,
-                            discountPercent = remote.discountPercent
-                        )
-                    }
-                    _menuItems.value = mapped
-                    Log.d("SenoritaRepository", "Loaded ${mapped.size} menus from Supabase successfully.")
+    private suspend fun fetchMenuItemsFromSupabaseInternal(): Boolean {
+        if (!connectivityObserver.checkIsOnline()) return false
+        return try {
+            val remoteItems = SupabaseManager.postgrest["menu_items"]
+                .select()
+                .decodeList<SupabaseMenuItem>()
+
+            if (remoteItems.isNotEmpty()) {
+                val existingById = menuDao.getAll().associateBy { it.id }
+                val mapped = remoteItems.map { remote ->
+                    val localMatch = MockData.menuItems.find { it.id == remote.id }
+                    val existing = existingById[remote.id]?.toDomain()
+                    MenuItem(
+                        id = remote.id,
+                        name = remote.name,
+                        category = remote.category,
+                        price = remote.price,
+                        description = remote.description,
+                        rating = remote.rating,
+                        reviewCount = remote.reviewCount,
+                        iconEmoji = remote.iconEmoji,
+                        sizes = localMatch?.sizes ?: existing?.sizes.orEmpty(),
+                        spicinessLevels = localMatch?.spicinessLevels ?: existing?.spicinessLevels.orEmpty(),
+                        temperatureOptions = localMatch?.temperatureOptions ?: existing?.temperatureOptions.orEmpty(),
+                        addOns = localMatch?.addOns ?: existing?.addOns.orEmpty(),
+                        isPopular = remote.isPopular,
+                        isPromo = remote.isPromo,
+                        discountPercent = remote.discountPercent
+                    )
                 }
-            } catch (e: Exception) {
-                Log.e("SenoritaRepository", "Failed to fetch from Supabase, using local MockData fallback: ${e.message}")
+                menuDao.replaceAll(mapped.map { it.toEntity() })
+                Log.d(TAG, "Cached ${mapped.size} menus from Supabase into Room.")
             }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to fetch menu items from Supabase, keeping Room cache: ${e.message}")
+            false
         }
     }
 
     fun fetchOutletsFromSupabase() {
         repositoryScope.launch {
-            try {
-                val remoteOutlets = SupabaseManager.postgrest["outlets"]
-                    .select()
-                    .decodeList<SupabaseOutlet>()
+            fetchOutletsFromSupabaseInternal()
+        }
+    }
 
-                if (remoteOutlets.isNotEmpty()) {
-                    val mapped = remoteOutlets.map { remote ->
-                        Outlet(
-                            id = remote.id,
-                            name = remote.name,
-                            address = remote.address,
-                            distanceKm = remote.distanceKm,
-                            openingHours = remote.openingHours,
-                            phoneNumber = remote.phoneNumber,
-                            latitude = remote.latitude,
-                            longitude = remote.longitude
-                        )
-                    }
-                    _outlets.value = mapped
-                    val currentSelectedId = _selectedOutlet.value.id
-                    _selectedOutlet.value = mapped.find { it.id == currentSelectedId } ?: mapped.first()
-                    Log.d("SenoritaRepository", "Loaded ${mapped.size} outlets from Supabase successfully.")
+    private suspend fun fetchOutletsFromSupabaseInternal(): Boolean {
+        if (!connectivityObserver.checkIsOnline()) return false
+        return try {
+            val remoteOutlets = SupabaseManager.postgrest["outlets"]
+                .select()
+                .decodeList<SupabaseOutlet>()
+
+            if (remoteOutlets.isNotEmpty()) {
+                val mapped = remoteOutlets.map { remote ->
+                    Outlet(
+                        id = remote.id,
+                        name = remote.name,
+                        address = remote.address,
+                        distanceKm = remote.distanceKm,
+                        openingHours = remote.openingHours,
+                        phoneNumber = remote.phoneNumber,
+                        latitude = remote.latitude,
+                        longitude = remote.longitude
+                    )
                 }
-            } catch (e: Exception) {
-                Log.e("SenoritaRepository", "Failed to fetch outlets from Supabase, using local MockData fallback: ${e.message}")
+                outletDao.replaceAll(mapped.map { it.toEntity() })
+                Log.d(TAG, "Cached ${mapped.size} outlets from Supabase into Room.")
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to fetch outlets from Supabase, keeping Room cache: ${e.message}")
+            false
+        }
+    }
+
+    fun refreshAllData() {
+        repositoryScope.launch {
+            _isRefreshing.value = true
+            try {
+                refreshRemoteAndSyncInternal()
+            } finally {
+                _isRefreshing.value = false
             }
         }
+    }
+
+    fun refreshIfOnline(minIntervalMs: Long = 15_000L) {
+        val now = System.currentTimeMillis()
+        if (!connectivityObserver.checkIsOnline()) return
+        if (now - lastAutoRefreshAttemptAt < minIntervalMs) return
+        lastAutoRefreshAttemptAt = now
+        repositoryScope.launch {
+            refreshRemoteAndSyncInternal()
+        }
+    }
+
+    suspend fun refreshRemoteCaches() {
+        if (!connectivityObserver.checkIsOnline()) return
+        runCatching { SupabaseManager.auth.awaitInitialization() }
+        val menuOk = fetchMenuItemsFromSupabaseInternal()
+        val outletOk = fetchOutletsFromSupabaseInternal()
+        val userId = SupabaseManager.auth.currentUserOrNull()?.id
+        if (userId != null) {
+            runCatching { fetchAndCacheCurrentProfile() }
+        }
+        if (menuOk || outletOk || userId != null) {
+            markSyncedTimestamp()
+        }
+    }
+
+    private suspend fun refreshRemoteAndSyncInternal() {
+        if (!connectivityObserver.checkIsOnline()) return
+        lastAutoRefreshAttemptAt = System.currentTimeMillis()
+        syncPendingChanges()
+        refreshRemoteCaches()
     }
 
     fun getPreferencesManager(): PreferencesManager = preferencesManager
@@ -217,20 +448,33 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     suspend fun restoreAuthSession(): Boolean = withContext(Dispatchers.IO) {
+        if (!connectivityObserver.checkIsOnline()) {
+            return@withContext preferencesManager.isLoggedIn &&
+                preferencesManager.getUserProfile().name.isNotBlank()
+        }
+
         try {
             SupabaseManager.auth.awaitInitialization()
-            val user = SupabaseManager.auth.currentUserOrNull() ?: return@withContext false
+            val user = SupabaseManager.auth.currentUserOrNull()
+            if (user == null) {
+                return@withContext preferencesManager.isLoggedIn &&
+                    preferencesManager.getUserProfile().name.isNotBlank()
+            }
             fetchAndCacheCurrentProfile()
             true
         } catch (e: Exception) {
-            Log.e("SenoritaRepository", "Failed to restore auth session: ${e.message}")
-            SupabaseManager.auth.currentUserOrNull() != null &&
-                preferencesManager.getUserProfile().name.isNotBlank()
+            Log.e(TAG, "Failed to restore auth session online, falling back to local cache: ${e.message}")
+            preferencesManager.isLoggedIn && preferencesManager.getUserProfile().name.isNotBlank()
         }
     }
 
     suspend fun fetchAndCacheCurrentProfile(): SupabaseProfile? = withContext(Dispatchers.IO) {
         val user = SupabaseManager.auth.currentUserOrNull() ?: return@withContext null
+
+        // Do not overwrite local pending profile/points edits before sync completes
+        val hasPendingProfile = syncQueueDao.getByKey(SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_PROFILE, "current")) != null
+        val hasPendingPoints = syncQueueDao.getByKey(SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_POINTS, "current")) != null
+
         val existingProfile = SupabaseManager.postgrest["profiles"]
             .select {
                 filter { eq("id", user.id) }
@@ -255,12 +499,13 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
             newProfile
         }
 
+        val currentLocal = preferencesManager.getUserProfile()
         preferencesManager.saveUserProfile(
-            name = profile.name,
-            email = profile.email,
-            phone = profile.phone,
+            name = if (hasPendingProfile && currentLocal.name.isNotBlank()) currentLocal.name else profile.name,
+            email = if (hasPendingProfile && currentLocal.email.isNotBlank()) currentLocal.email else profile.email,
+            phone = if (hasPendingProfile && currentLocal.phone.isNotBlank()) currentLocal.phone else profile.phone,
             userId = profile.id,
-            pointsBalance = profile.pointsBalance
+            pointsBalance = if (hasPendingPoints) preferencesManager.getUserPoints() else profile.pointsBalance
         )
         fetchUserOrdersFromSupabase(user.id)
         profile
@@ -276,33 +521,43 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
             val cleanEmail = email.trim()
             val cleanPhone = phone.trim()
             val user = SupabaseManager.auth.currentUserOrNull()
-
-            if (user != null) {
-                val currentEmail = user.email.orEmpty()
-                if (cleanEmail.isNotBlank() && !cleanEmail.equals(currentEmail, ignoreCase = true)) {
-                    SupabaseManager.auth.updateUser {
-                        this.email = cleanEmail
-                    }
-                }
-                SupabaseManager.postgrest["profiles"].update({
-                    set("name", cleanName)
-                    set("email", cleanEmail)
-                    set("phone", cleanPhone)
-                }) {
-                    filter { eq("id", user.id) }
-                }
-            }
-
+            val userId = user?.id ?: preferencesManager.getUserProfile().id
             val currentPoints = preferencesManager.getUserPoints()
+
+            // Offline-first: persist locally immediately as single source of truth
             preferencesManager.saveUserProfile(
                 name = cleanName,
                 email = cleanEmail,
                 phone = cleanPhone,
-                userId = user?.id ?: preferencesManager.getUserProfile().id,
+                userId = userId,
                 pointsBalance = currentPoints
             )
+
+            val payload = JSONObject()
+                .put("name", cleanName)
+                .put("email", cleanEmail)
+                .put("phone", cleanPhone)
+                .toString()
+
+            syncQueueDao.upsert(
+                SyncQueueEntity(
+                    key = SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_PROFILE, "current"),
+                    entityType = SyncQueueEntity.TYPE_PROFILE,
+                    entityId = userId,
+                    operation = SyncQueueEntity.OP_UPDATE,
+                    payloadJson = payload,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+
+            if (connectivityObserver.checkIsOnline()) {
+                syncPendingChanges()
+            } else {
+                SenoritaSyncWorker.enqueue(appContext)
+            }
+
             SupabaseProfile(
-                id = user?.id ?: "",
+                id = userId,
                 name = cleanName,
                 email = cleanEmail,
                 phone = cleanPhone,
@@ -313,16 +568,29 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
     fun syncPointsToSupabase(newPoints: Int) {
         repositoryScope.launch {
-            val userId = SupabaseManager.auth.currentUserOrNull()?.id ?: return@launch
-            try {
-                SupabaseManager.postgrest["profiles"].update({
-                    set("points_balance", newPoints.coerceAtLeast(0))
-                }) {
-                    filter { eq("id", userId) }
-                }
-                Log.d("SenoritaRepository", "Synced points ($newPoints) to Supabase profile.")
-            } catch (e: Exception) {
-                Log.e("SenoritaRepository", "Failed to sync points to Supabase: ${e.message}")
+            val clampedPoints = newPoints.coerceAtLeast(0)
+            val userId = SupabaseManager.auth.currentUserOrNull()?.id
+                ?: preferencesManager.getUserProfile().id
+
+            val payload = JSONObject()
+                .put("pointsBalance", clampedPoints)
+                .toString()
+
+            syncQueueDao.upsert(
+                SyncQueueEntity(
+                    key = SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_POINTS, "current"),
+                    entityType = SyncQueueEntity.TYPE_POINTS,
+                    entityId = userId,
+                    operation = SyncQueueEntity.OP_UPDATE,
+                    payloadJson = payload,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+
+            if (connectivityObserver.checkIsOnline()) {
+                syncPendingChanges()
+            } else {
+                SenoritaSyncWorker.enqueue(appContext)
             }
         }
     }
@@ -336,6 +604,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     suspend fun fetchUserOrdersFromSupabase(userId: String) = withContext(Dispatchers.IO) {
+        if (!connectivityObserver.checkIsOnline()) return@withContext
         try {
             val remoteOrders = SupabaseManager.postgrest["orders"]
                 .select {
@@ -344,15 +613,34 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                 }
                 .decodeList<SupabaseOrder>()
 
-            if (remoteOrders.isEmpty()) return@withContext
+            val allExisting = orderDao.getAllOrders()
+            val existingById = allExisting.associateBy { it.id }
+            val remoteIds = remoteOrders.map { it.id }.toSet()
 
-            val existingById = _orders.value.associateBy { it.id }
-            val mappedRemote = remoteOrders.map { remote ->
+            // Prune synced remote orders that were deleted on Supabase
+            allExisting
+                .filter { local ->
+                    local.userId == userId &&
+                        local.syncStatus == SyncStatus.SYNCED.name &&
+                        local.id !in remoteIds &&
+                        !local.id.startsWith("SNR-10")
+                }
+                .forEach { stale ->
+                    orderDao.hardDeleteById(stale.id)
+                }
+
+            val mergedRemote = remoteOrders.mapNotNull { remote ->
                 val existing = existingById[remote.id]
-                Order(
+                // Conflict strategy: local unsynced mutations take priority until queued sync finishes
+                if (existing != null && existing.syncStatus != SyncStatus.SYNCED.name) {
+                    return@mapNotNull null
+                }
+
+                OrderEntity(
                     id = remote.id,
-                    items = existing?.items ?: emptyList(),
-                    orderType = runCatching { OrderType.valueOf(remote.orderType) }.getOrDefault(OrderType.DINE_IN),
+                    userId = remote.userId ?: userId,
+                    itemsJson = existing?.itemsJson ?: "[]",
+                    orderType = remote.orderType,
                     outletName = remote.outletName,
                     tableNumber = remote.tableNumber.orEmpty(),
                     subtotal = remote.subtotal,
@@ -360,17 +648,23 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                     discount = remote.discount,
                     totalAmount = remote.totalAmount,
                     paymentMethod = remote.paymentMethod,
-                    status = runCatching { OrderStatus.valueOf(remote.status) }.getOrDefault(OrderStatus.PROCESSING),
+                    status = remote.status,
                     timestamp = existing?.timestamp ?: System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis(),
                     customerName = remote.customerName.orEmpty(),
-                    customerPhone = remote.customerPhone.orEmpty()
+                    customerPhone = remote.customerPhone.orEmpty(),
+                    estimatedTimeMinutes = existing?.estimatedTimeMinutes ?: 15,
+                    syncStatus = SyncStatus.SYNCED.name,
+                    isDeleted = false
                 )
             }
-            val remoteIds = mappedRemote.map { it.id }.toSet()
-            val localOnly = _orders.value.filter { it.id !in remoteIds }
-            _orders.value = mappedRemote + localOnly
+
+            if (mergedRemote.isNotEmpty()) {
+                orderDao.upsertAll(mergedRemote)
+            }
+            markSyncedTimestamp()
         } catch (e: Exception) {
-            Log.e("SenoritaRepository", "Failed to fetch user orders from Supabase: ${e.message}")
+            Log.e(TAG, "Failed to fetch user orders from Supabase: ${e.message}")
         }
     }
 
@@ -378,32 +672,119 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         runCatching { SupabaseManager.auth.signOut() }
         preferencesManager.logout()
         clearCart()
-        _orders.value = MockData.initialOrders
+        orderDao.deleteAllSynced()
+        if (orderDao.count() == 0) {
+            val now = System.currentTimeMillis()
+            orderDao.upsertAll(
+                MockData.initialOrders.map { order ->
+                    order.toEntity(
+                        userId = null,
+                        syncStatus = SyncStatus.SYNCED,
+                        updatedAt = now
+                    )
+                }
+            )
+        }
+        if (notificationDao.count() == 0) {
+            val baseTime = System.currentTimeMillis()
+            notificationDao.upsertAll(
+                MockData.notifications.mapIndexed { index, item ->
+                    item.toEntity(createdAt = baseTime - (index * 60_000L))
+                }
+            )
+        }
     }
 
     fun completeOrder(orderId: String) {
-        val updated = _orders.value.map { order ->
-            if (order.id == orderId && order.status != OrderStatus.COMPLETED && order.status != OrderStatus.CANCELLED) {
-                order.copy(status = OrderStatus.COMPLETED)
+        repositoryScope.launch {
+            val existing = orderDao.getById(orderId) ?: return@launch
+            if (existing.status == OrderStatus.COMPLETED.name || existing.status == OrderStatus.CANCELLED.name) {
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val nextSyncStatus = if (existing.syncStatus == SyncStatus.PENDING_CREATE.name) {
+                SyncStatus.PENDING_CREATE
             } else {
-                order
+                SyncStatus.PENDING_UPDATE
+            }
+
+            orderDao.updateStatusAndSync(
+                id = orderId,
+                status = OrderStatus.COMPLETED.name,
+                syncStatus = nextSyncStatus.name,
+                updatedAt = now
+            )
+
+            addNotificationInternal(
+                title = "Pesanan #$orderId Selesai",
+                message = "Pesanan kamu di ${existing.outletName} telah selesai. Selamat menikmati!",
+                type = "Order"
+            )
+
+            // Sample mock orders don't need remote sync
+            if (orderId.startsWith("SNR-10")) return@launch
+
+            val queueKey = SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_ORDER, orderId)
+            val existingQueue = syncQueueDao.getByKey(queueKey)
+            if (existingQueue?.operation == SyncQueueEntity.OP_CREATE) {
+                syncQueueDao.upsert(existingQueue.copy(updatedAt = now))
+            } else {
+                val payload = JSONObject().put("status", OrderStatus.COMPLETED.name).toString()
+                syncQueueDao.upsert(
+                    SyncQueueEntity(
+                        key = queueKey,
+                        entityType = SyncQueueEntity.TYPE_ORDER,
+                        entityId = orderId,
+                        operation = SyncQueueEntity.OP_UPDATE,
+                        payloadJson = payload,
+                        updatedAt = now
+                    )
+                )
+            }
+
+            if (connectivityObserver.checkIsOnline()) {
+                syncPendingChanges()
+            } else {
+                SenoritaSyncWorker.enqueue(appContext)
             }
         }
-        _orders.value = updated
+    }
 
-        val userId = SupabaseManager.auth.currentUserOrNull()?.id ?: return
+    fun deleteOrder(orderId: String) {
         repositoryScope.launch {
-            try {
-                SupabaseManager.postgrest["orders"].update({
-                    set("status", OrderStatus.COMPLETED.name)
-                }) {
-                    filter {
-                        eq("id", orderId)
-                        eq("user_id", userId)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("SenoritaRepository", "Failed to update order status in Supabase: ${e.message}")
+            val existing = orderDao.getById(orderId) ?: return@launch
+            val queueKey = SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_ORDER, orderId)
+            val now = System.currentTimeMillis()
+
+            // Local-only sample orders or unsynced offline creations can be removed immediately
+            if (orderId.startsWith("SNR-10") || existing.syncStatus == SyncStatus.PENDING_CREATE.name) {
+                syncQueueDao.deleteByKey(queueKey)
+                orderDao.hardDeleteById(orderId)
+                return@launch
+            }
+
+            // Soft-delete in Room immediately so UI updates, and queue remote DELETE
+            orderDao.markDeleted(
+                id = orderId,
+                syncStatus = SyncStatus.PENDING_DELETE.name,
+                updatedAt = now
+            )
+            syncQueueDao.upsert(
+                SyncQueueEntity(
+                    key = queueKey,
+                    entityType = SyncQueueEntity.TYPE_ORDER,
+                    entityId = orderId,
+                    operation = SyncQueueEntity.OP_DELETE,
+                    payloadJson = "{}",
+                    updatedAt = now
+                )
+            )
+
+            if (connectivityObserver.checkIsOnline()) {
+                syncPendingChanges()
+            } else {
+                SenoritaSyncWorker.enqueue(appContext)
             }
         }
     }
@@ -414,9 +795,15 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         val discount = _appliedVoucher.value?.discountAmount ?: 0.0
         val taxAndService = (subtotal - discount).coerceAtLeast(0.0) * 0.1
         val total = (subtotal - discount).coerceAtLeast(0.0) + taxAndService
+        val now = System.currentTimeMillis()
+        val uniqueSuffix = (100..999).random()
+        val orderId = "SNR-${(now % 100000).toString().padStart(5, '0')}$uniqueSuffix"
+
+        val profile = preferencesManager.getUserProfile()
+        val currentUserId = SupabaseManager.auth.currentUserOrNull()?.id ?: profile.id.ifBlank { null }
 
         val order = Order(
-            id = "SNR-${(1000..9999).random()}",
+            id = orderId,
             items = cartList,
             orderType = _selectedOrderType.value,
             outletName = _selectedOutlet.value.name,
@@ -427,42 +814,47 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
             totalAmount = total,
             paymentMethod = paymentMethod,
             status = OrderStatus.PROCESSING,
-            customerName = preferencesManager.getUserProfile().name,
-            customerPhone = preferencesManager.getUserProfile().phone
+            timestamp = now,
+            customerName = profile.name,
+            customerPhone = profile.phone
         )
 
-        val updatedOrders = _orders.value.toMutableList()
-        updatedOrders.add(0, order)
-        _orders.value = updatedOrders
+        val entity = order.toEntity(
+            userId = currentUserId,
+            syncStatus = SyncStatus.PENDING_CREATE,
+            updatedAt = now
+        )
 
-        val currentUserId = SupabaseManager.auth.currentUserOrNull()?.id
+        // Update in-memory list right away for immediate UI navigation, then persist & sync in Room
+        _orders.value = listOf(order) + _orders.value
+        _orderSyncStatuses.value = _orderSyncStatuses.value + (order.id to SyncStatus.PENDING_CREATE)
 
-        // Asynchronously sync order to Supabase
         repositoryScope.launch {
-            try {
-                val supabaseOrder = SupabaseOrder(
-                    id = order.id,
-                    userId = currentUserId,
-                    customerName = order.customerName.ifBlank { null },
-                    customerPhone = order.customerPhone.ifBlank { null },
-                    outletName = order.outletName,
-                    orderType = order.orderType.name,
-                    tableNumber = order.tableNumber.ifBlank { null },
-                    subtotal = order.subtotal,
-                    taxAndService = order.taxAndService,
-                    discount = order.discount,
-                    totalAmount = order.totalAmount,
-                    paymentMethod = order.paymentMethod,
-                    status = order.status.name
+            orderDao.upsert(entity)
+            addNotificationInternal(
+                title = "Pesanan #${order.id} Diproses",
+                message = "Pesanan di ${order.outletName} sedang disiapkan.",
+                type = "Order"
+            )
+            syncQueueDao.upsert(
+                SyncQueueEntity(
+                    key = SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_ORDER, order.id),
+                    entityType = SyncQueueEntity.TYPE_ORDER,
+                    entityId = order.id,
+                    operation = SyncQueueEntity.OP_CREATE,
+                    payloadJson = "{}",
+                    updatedAt = now
                 )
-                SupabaseManager.postgrest["orders"].insert(supabaseOrder)
-                Log.d("SenoritaRepository", "Synced order #${order.id} to Supabase successfully.")
-            } catch (e: Exception) {
-                Log.e("SenoritaRepository", "Failed to sync order to Supabase (saved locally): ${e.message}")
+            )
+
+            if (connectivityObserver.checkIsOnline()) {
+                syncPendingChanges()
+            } else {
+                SenoritaSyncWorker.enqueue(appContext)
             }
         }
 
-        // Auto-complete order 30 seconds after creation
+        // Auto-complete order 30 seconds after creation (works offline too, queued if offline)
         repositoryScope.launch {
             delay(30000L)
             completeOrder(order.id)
@@ -486,7 +878,223 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         return order
     }
 
+    suspend fun syncPendingChanges(): Boolean = withContext(Dispatchers.IO) {
+        if (!connectivityObserver.checkIsOnline()) {
+            SenoritaSyncWorker.enqueue(appContext)
+            return@withContext false
+        }
+
+        syncMutex.withLock {
+            val pendingItems = syncQueueDao.getAllPending()
+            if (pendingItems.isEmpty()) {
+                markSyncedTimestamp()
+                return@withLock true
+            }
+
+            runCatching { SupabaseManager.auth.awaitInitialization() }
+            _isSyncing.value = true
+            var allSucceeded = true
+            try {
+                for (item in pendingItems) {
+                    val succeeded = processSyncQueueItem(item)
+                    if (!succeeded) {
+                        allSucceeded = false
+                    }
+                }
+                if (allSucceeded) {
+                    markSyncedTimestamp()
+                } else {
+                    SenoritaSyncWorker.enqueue(appContext)
+                }
+            } finally {
+                _isSyncing.value = false
+            }
+            allSucceeded
+        }
+    }
+
+    private suspend fun processSyncQueueItem(item: SyncQueueEntity): Boolean {
+        return try {
+            when (item.entityType) {
+                SyncQueueEntity.TYPE_ORDER -> processOrderSync(item)
+                SyncQueueEntity.TYPE_PROFILE -> processProfileSync(item)
+                SyncQueueEntity.TYPE_POINTS -> processPointsSync(item)
+                else -> {
+                    syncQueueDao.deleteByKey(item.key)
+                    true
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Sync failed for ${item.key}: ${e.message}")
+            syncQueueDao.markRetry(item.key, item.retryCount + 1, e.message)
+            false
+        }
+    }
+
+    private suspend fun processOrderSync(item: SyncQueueEntity): Boolean {
+        val currentUserId = SupabaseManager.auth.currentUserOrNull()?.id
+        return when (item.operation) {
+            SyncQueueEntity.OP_CREATE -> {
+                val orderEntity = orderDao.getById(item.entityId)
+                if (orderEntity == null || orderEntity.isDeleted) {
+                    syncQueueDao.deleteByKey(item.key)
+                    return true
+                }
+                // Upsert prevents duplicates if a previous attempt succeeded on server before response arrived
+                SupabaseManager.postgrest["orders"].upsert(orderEntity.toSupabaseOrder(currentUserId))
+                orderDao.updateSyncStatus(orderEntity.id, SyncStatus.SYNCED.name)
+                syncQueueDao.deleteByKey(item.key)
+                Log.d(TAG, "Synced offline order #${orderEntity.id} to Supabase.")
+                true
+            }
+            SyncQueueEntity.OP_UPDATE -> {
+                val orderEntity = orderDao.getById(item.entityId)
+                if (orderEntity == null) {
+                    syncQueueDao.deleteByKey(item.key)
+                    return true
+                }
+                val statusToSync = runCatching {
+                    JSONObject(item.payloadJson).optString("status").ifBlank { orderEntity.status }
+                }.getOrDefault(orderEntity.status)
+
+                SupabaseManager.postgrest["orders"].update({
+                    set("status", statusToSync)
+                }) {
+                    filter {
+                        eq("id", item.entityId)
+                        if (currentUserId != null) {
+                            eq("user_id", currentUserId)
+                        }
+                    }
+                }
+                orderDao.updateSyncStatus(item.entityId, SyncStatus.SYNCED.name)
+                syncQueueDao.deleteByKey(item.key)
+                true
+            }
+            SyncQueueEntity.OP_DELETE -> {
+                val orderUserId = orderDao.getById(item.entityId)?.userId
+                SupabaseManager.postgrest["orders"].delete {
+                    filter {
+                        eq("id", item.entityId)
+                        if (orderUserId != null) {
+                            eq("user_id", orderUserId)
+                        }
+                    }
+                }
+                orderDao.hardDeleteById(item.entityId)
+                syncQueueDao.deleteByKey(item.key)
+                Log.d(TAG, "Deleted order #${item.entityId} from Supabase.")
+                true
+            }
+            else -> {
+                syncQueueDao.deleteByKey(item.key)
+                true
+            }
+        }
+    }
+
+    private suspend fun processProfileSync(item: SyncQueueEntity): Boolean {
+        val user = SupabaseManager.auth.currentUserOrNull()
+        if (user == null) {
+            // Guest/local-only profile cannot be pushed without auth session
+            syncQueueDao.deleteByKey(item.key)
+            return true
+        }
+
+        val payload = JSONObject(item.payloadJson)
+        val cleanName = payload.optString("name").trim()
+        val cleanEmail = payload.optString("email").trim()
+        val cleanPhone = payload.optString("phone").trim()
+
+        val currentEmail = user.email.orEmpty()
+        if (cleanEmail.isNotBlank() && !cleanEmail.equals(currentEmail, ignoreCase = true)) {
+            SupabaseManager.auth.updateUser {
+                this.email = cleanEmail
+            }
+        }
+        SupabaseManager.postgrest["profiles"].update({
+            set("name", cleanName)
+            set("email", cleanEmail)
+            set("phone", cleanPhone)
+        }) {
+            filter { eq("id", user.id) }
+        }
+        syncQueueDao.deleteByKey(item.key)
+        Log.d(TAG, "Synced offline profile edit to Supabase.")
+        return true
+    }
+
+    private suspend fun processPointsSync(item: SyncQueueEntity): Boolean {
+        val userId = SupabaseManager.auth.currentUserOrNull()?.id
+        if (userId == null) {
+            syncQueueDao.deleteByKey(item.key)
+            return true
+        }
+        val points = JSONObject(item.payloadJson).optInt("pointsBalance", preferencesManager.getUserPoints())
+        SupabaseManager.postgrest["profiles"].update({
+            set("points_balance", points.coerceAtLeast(0))
+        }) {
+            filter { eq("id", userId) }
+        }
+        syncQueueDao.deleteByKey(item.key)
+        Log.d(TAG, "Synced points ($points) to Supabase profile.")
+        return true
+    }
+
+    private fun markSyncedTimestamp() {
+        val now = System.currentTimeMillis()
+        preferencesManager.setLastSyncedAt(now)
+        _lastSyncedAt.value = now
+    }
+
     fun getOrderById(orderId: String): Order? {
         return _orders.value.find { it.id == orderId }
+    }
+
+    fun markNotificationAsRead(notificationId: String) {
+        repositoryScope.launch {
+            notificationDao.markAsRead(notificationId)
+        }
+    }
+
+    fun markAllNotificationsAsRead() {
+        repositoryScope.launch {
+            notificationDao.markAllAsRead()
+        }
+    }
+
+    fun addNotification(title: String, message: String, type: String = "Promo") {
+        repositoryScope.launch {
+            addNotificationInternal(title, message, type)
+        }
+    }
+
+    private suspend fun addNotificationInternal(title: String, message: String, type: String) {
+        val now = System.currentTimeMillis()
+        val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now))
+        notificationDao.upsert(
+            NotificationItem(
+                id = "notif_${now}_${(100..999).random()}",
+                title = title,
+                message = message,
+                timestamp = "Hari ini, $timeLabel",
+                isRead = false,
+                type = type
+            ).toEntity(createdAt = now)
+        )
+    }
+
+    companion object {
+        private const val TAG = "SenoritaRepository"
+
+        @Volatile
+        private var INSTANCE: SenoritaRepository? = null
+
+        fun getInstance(context: Context): SenoritaRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: SenoritaRepository(PreferencesManager(context.applicationContext))
+                    .also { INSTANCE = it }
+            }
+        }
     }
 }

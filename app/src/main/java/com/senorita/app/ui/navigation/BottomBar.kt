@@ -70,7 +70,11 @@ fun SenoritaBottomBar(
             items.forEach { item ->
                 val selected = currentRoute == item.route
                 val destinationRoute = if (
-                    isGuest && (item.route == Screen.Rewards.route || item.route == Screen.Profile.route)
+                    isGuest && (
+                        item.route == Screen.Cart.route ||
+                            item.route == Screen.Rewards.route ||
+                            item.route == Screen.Profile.route
+                        )
                 ) Screen.AuthRequired.route else item.route
                 NavigationBarItem(
                     selected = selected,

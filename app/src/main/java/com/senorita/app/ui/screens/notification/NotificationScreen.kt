@@ -8,12 +8,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -31,21 +32,36 @@ import com.senorita.app.data.local.MockData
 import com.senorita.app.data.model.NotificationItem
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.viewmodel.OrderViewModel
 
 @Composable
 fun NotificationScreen(
+    orderViewModel: OrderViewModel? = null,
     onBackClick: () -> Unit
 ) {
+    val notifications by (orderViewModel?.notifications?.collectAsState()
+        ?: remember { androidx.compose.runtime.mutableStateOf(MockData.notifications.toList()) })
+
     Scaffold(
         topBar = {
             SenoritaTopAppBar(
                 title = "Notifikasi & Info",
-                onBackClick = onBackClick
+                onBackClick = onBackClick,
+                actions = {
+                    if (notifications.any { !it.isRead } && orderViewModel != null) {
+                        TextButton(onClick = { orderViewModel.markAllNotificationsAsRead() }) {
+                            Text(
+                                text = "Baca semua",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             )
         }
     ) { paddingValues ->
         var selectedFilter by remember { mutableIntStateOf(0) }
-        val notifications = MockData.notifications
         val filters = listOf("Semua", "Promo", "Pesanan")
         val filteredNotifications = when (selectedFilter) {
             1 -> notifications.filter { it.type.equals("Promo", ignoreCase = true) }
@@ -140,9 +156,8 @@ fun NotificationScreen(
                 ) {
                     items(filteredNotifications, key = { it.id }) { notif ->
                         NotificationCard(notif) {
-                            val notificationIndex = notifications.indexOfFirst { it.id == notif.id }
-                            if (notificationIndex >= 0 && !notifications[notificationIndex].isRead) {
-                                notifications[notificationIndex] = notifications[notificationIndex].copy(isRead = true)
+                            if (!notif.isRead) {
+                                orderViewModel?.markNotificationAsRead(notif.id)
                             }
                         }
                     }
@@ -174,7 +189,7 @@ private fun NotificationCard(notif: NotificationItem, onClick: () -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isPromo) Icons.Filled.LocalOffer else Icons.Filled.ReceiptLong,
+                    imageVector = if (isPromo) Icons.Filled.LocalOffer else Icons.AutoMirrored.Filled.ReceiptLong,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(22.dp)

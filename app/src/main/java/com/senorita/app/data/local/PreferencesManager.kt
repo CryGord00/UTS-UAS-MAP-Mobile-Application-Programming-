@@ -8,8 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class PreferencesManager(context: Context) {
+    val appContext: Context = context.applicationContext
+
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("senorita_user_prefs", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("senorita_user_prefs", Context.MODE_PRIVATE)
 
     companion object {
         private const val KEY_IS_LOGGED_IN = "is_logged_in"
@@ -20,6 +22,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_USER_POINTS = "user_points"
         private const val KEY_IS_NEW_MEMBER = "is_new_member"
         private const val KEY_POINT_TRANSACTIONS = "point_transactions"
+        private const val KEY_LAST_SYNCED_AT = "last_synced_at"
     }
 
     var isLoggedIn: Boolean
@@ -137,6 +140,15 @@ class PreferencesManager(context: Context) {
             return true
         }
         return false
+    }
+
+    fun getLastSyncedAt(): Long? {
+        val value = prefs.getLong(KEY_LAST_SYNCED_AT, 0L)
+        return if (value > 0L) value else null
+    }
+
+    fun setLastSyncedAt(timestamp: Long) {
+        prefs.edit().putLong(KEY_LAST_SYNCED_AT, timestamp).apply()
     }
 
     fun logout() {

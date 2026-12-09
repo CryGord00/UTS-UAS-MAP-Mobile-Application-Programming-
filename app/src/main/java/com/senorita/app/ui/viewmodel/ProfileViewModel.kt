@@ -6,12 +6,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.senorita.app.data.local.db.SyncStatusSummary
 import com.senorita.app.data.repository.SenoritaRepository
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class ProfileViewModel(private val repository: SenoritaRepository) : ViewModel() {
 
     var userProfile by mutableStateOf(repository.getPreferencesManager().getUserProfile())
+    val syncStatusSummary: StateFlow<SyncStatusSummary> = repository.syncStatusSummary
+    val isRefreshing: StateFlow<Boolean> = repository.isRefreshing
+
+    init {
+        viewModelScope.launch {
+            repository.isRefreshing.collect { refreshing ->
+                if (!refreshing) {
+                    refreshProfile()
+                }
+            }
+        }
+    }
+
+    fun refreshAllData() {
+        repository.refreshAllData()
+    }
 
     // Edit Profile Form State
     var editName by mutableStateOf("")
