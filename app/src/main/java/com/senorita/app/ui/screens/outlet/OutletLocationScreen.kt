@@ -1,10 +1,16 @@
 package com.senorita.app.ui.screens.outlet
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.background
@@ -26,8 +32,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +61,8 @@ import com.senorita.app.data.local.MockData
 import com.senorita.app.data.model.Outlet
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -67,7 +77,14 @@ fun OutletLocationScreen(
     var position by remember { mutableStateOf<Location?>(null) }
     var findingLocation by remember { mutableStateOf(false) }
     var locationError by remember { mutableStateOf<String?>(null) }
+    var focusedOutlet by remember { mutableStateOf<Outlet?>(null) }
+    var focusRequestCount by remember { mutableIntStateOf(0) }
     val cancellation = remember { CancellationTokenSource() }
+
+    fun focusOnOutlet(outlet: Outlet) {
+        focusedOutlet = outlet
+        focusRequestCount++
+    }
 
     DisposableEffect(cancellation) {
         onDispose { cancellation.cancel() }
@@ -185,7 +202,14 @@ fun OutletLocationScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            InteractiveOutletMap(outlets, position)
+            InteractiveOutletMap(
+                outlets = outlets,
+                position = position,
+                focusedOutlet = focusedOutlet,
+                focusRequestCount = focusRequestCount,
+                onOutletSelected = { outlet -> focusOnOutlet(outlet) },
+                onResetView = { focusedOutlet = null }
+            )
 
             TextButton(
                 onClick = { findLocation() },
@@ -242,27 +266,82 @@ fun OutletLocationScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(filteredOutlets, key = { it.id }) { outlet ->
-                    OutletCard(outlet = outlet, distanceKm = distances[outlet.id])
+                    OutletCard(
+                        outlet = outlet,
+                        distanceKm = distances[outlet.id],
+                        isSelected = focusedOutlet?.id == outlet.id,
+                        onDirectionsClick = { focusOnOutlet(outlet) },
+                        onCallClick = {
+                            val dialIntent = Intent(
+                                Intent.ACTION_DIAL,
+                                Uri.parse("tel:${outlet.phoneNumber}")
+                            )
+                            runCatching { context.startActivity(dialIntent) }
+                        }
+                    )
                 }
             }
         }
     }
 }
 
+internal fun computeOutletNormalizedAnchor(outlet: Outlet, outlets: List<Outlet>): Pair<Float, Float> {
+    if (outlets.size <= 1) return 0f to 0f
+    val minLat = outlets.minOf { it.latitude }
+    val maxLat = outlets.maxOf { it.latitude }
+    val minLng = outlets.minOf { it.longitude }
+    val maxLng = outlets.maxOf { it.longitude }
+    val lngSpan = maxLng - minLng
+    val latSpan = maxLat - minLat
+    val nx = if (lngSpan > 1e-6) (((outlet.longitude - minLng) / lngSpan - 0.5) * 0.6).toFloat() else 0f
+    // Higher latitude sits higher on screen (negative Y offset relative to center).
+    val ny = if (latSpan > 1e-6) ((0.5 - (outlet.latitude - minLat) / latSpan) * 0.6).toFloat() else 0f
+    return nx.coerceIn(-0.35f, 0.35f) to ny.coerceIn(-0.35f, 0.35f)
+}
+
 @Composable
-fun DraggableMap() {
+fun DraggableMap(
+    outlets: List<Outlet> = emptyList(),
+    focusedOutlet: Outlet? = null,
+    focusRequestCount: Int = 0,
+    onResetView: () -> Unit = {}
+) {
     val initialScale = 1.6f
-    var scale by remember { mutableFloatStateOf(initialScale) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    val scale = remember { Animatable(initialScale) }
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     var mapWidth by remember { mutableFloatStateOf(0f) }
     var mapHeight by remember { mutableFloatStateOf(0f) }
+    val coroutineScope = rememberCoroutineScope()
 
-    fun limitOffset() {
-        val maxX = mapWidth * (scale - 1f) / 2f
-        val maxY = mapHeight * (scale - 1f) / 2f
-        offsetX = offsetX.coerceIn(-maxX, maxX)
-        offsetY = offsetY.coerceIn(-maxY, maxY)
+    fun clampOffset(targetScale: Float, x: Float, y: Float): Pair<Float, Float> {
+        val maxX = mapWidth * (targetScale - 1f) / 2f
+        val maxY = mapHeight * (targetScale - 1f) / 2f
+        return x.coerceIn(-maxX, maxX) to y.coerceIn(-maxY, maxY)
+    }
+
+    suspend fun animateViewport(targetScale: Float, targetX: Float, targetY: Float, durationMs: Int = 700) {
+        val clampedScale = targetScale.coerceIn(1f, 4f)
+        val (clampedX, clampedY) = clampOffset(clampedScale, targetX, targetY)
+        val spec = tween<Float>(durationMillis = durationMs, easing = FastOutSlowInEasing)
+        coroutineScope {
+            launch { scale.animateTo(clampedScale, spec) }
+            launch { offsetX.animateTo(clampedX, spec) }
+            launch { offsetY.animateTo(clampedY, spec) }
+        }
+    }
+
+    LaunchedEffect(focusedOutlet, focusRequestCount, mapWidth, mapHeight) {
+        val target = focusedOutlet ?: return@LaunchedEffect
+        if (focusRequestCount <= 0 || mapWidth <= 0f || mapHeight <= 0f) return@LaunchedEffect
+        val targetScale = 2.8f
+        val (nx, ny) = computeOutletNormalizedAnchor(target, outlets)
+        animateViewport(
+            targetScale = targetScale,
+            targetX = -nx * mapWidth * targetScale,
+            targetY = -ny * mapHeight * targetScale,
+            durationMs = 800
+        )
     }
 
     Box(
@@ -274,14 +353,21 @@ fun DraggableMap() {
             .onSizeChanged { size ->
                 mapWidth = size.width.toFloat()
                 mapHeight = size.height.toFloat()
-                limitOffset()
+                val (cx, cy) = clampOffset(scale.value, offsetX.value, offsetY.value)
+                coroutineScope.launch {
+                    offsetX.snapTo(cx)
+                    offsetY.snapTo(cy)
+                }
             }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 4f)
-                    offsetX += pan.x
-                    offsetY += pan.y
-                    limitOffset()
+                    val nextScale = (scale.value * zoom).coerceIn(1f, 4f)
+                    val (cx, cy) = clampOffset(nextScale, offsetX.value + pan.x, offsetY.value + pan.y)
+                    coroutineScope.launch {
+                        scale.snapTo(nextScale)
+                        offsetX.snapTo(cx)
+                        offsetY.snapTo(cy)
+                    }
                 }
             }
     ) {
@@ -290,12 +376,38 @@ fun DraggableMap() {
             contentDescription = "Peta outlet SENORITA",
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
-                translationY = offsetY
+                scaleX = scale.value
+                scaleY = scale.value
+                translationX = offsetX.value
+                translationY = offsetY.value
             }
         )
+
+        if (focusedOutlet != null) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = focusedOutlet.name,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
 
         Column(
             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
@@ -303,8 +415,9 @@ fun DraggableMap() {
         ) {
             FloatingActionButton(
                 onClick = {
-                    scale = (scale * 1.25f).coerceAtMost(4f)
-                    limitOffset()
+                    coroutineScope.launch {
+                        animateViewport(scale.value * 1.25f, offsetX.value, offsetY.value, 280)
+                    }
                 },
                 modifier = Modifier.size(40.dp),
                 containerColor = Color.White
@@ -313,8 +426,9 @@ fun DraggableMap() {
             }
             FloatingActionButton(
                 onClick = {
-                    scale = (scale / 1.25f).coerceAtLeast(1f)
-                    limitOffset()
+                    coroutineScope.launch {
+                        animateViewport(scale.value / 1.25f, offsetX.value, offsetY.value, 280)
+                    }
                 },
                 modifier = Modifier.size(40.dp),
                 containerColor = Color.White
@@ -323,9 +437,10 @@ fun DraggableMap() {
             }
             FloatingActionButton(
                 onClick = {
-                    scale = initialScale
-                    offsetX = 0f
-                    offsetY = 0f
+                    onResetView()
+                    coroutineScope.launch {
+                        animateViewport(initialScale, 0f, 0f, 500)
+                    }
                 },
                 modifier = Modifier.size(40.dp),
                 containerColor = Color.White
@@ -337,12 +452,20 @@ fun DraggableMap() {
 }
 
 @Composable
-fun OutletCard(outlet: Outlet, distanceKm: Double? = null) {
+fun OutletCard(
+    outlet: Outlet,
+    distanceKm: Double? = null,
+    isSelected: Boolean = false,
+    onDirectionsClick: () -> Unit = {},
+    onCallClick: () -> Unit = {}
+) {
     Card(
+        onClick = onDirectionsClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 6.dp else 3.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -392,18 +515,30 @@ fun OutletCard(outlet: Outlet, distanceKm: Double? = null) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(imageVector = Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "Petunjuk Arah", style = MaterialTheme.typography.labelMedium)
+                if (isSelected) {
+                    Button(
+                        onClick = onDirectionsClick,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(imageVector = Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = "Petunjuk Arah", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onDirectionsClick,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(imageVector = Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = "Petunjuk Arah", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
 
                 OutlinedButton(
-                    onClick = { },
+                    onClick = onCallClick,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp)
                 ) {

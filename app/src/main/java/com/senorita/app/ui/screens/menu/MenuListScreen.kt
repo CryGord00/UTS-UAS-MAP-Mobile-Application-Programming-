@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.MockData
 import com.senorita.app.data.model.MenuItem
+import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.MenuViewModel
 import kotlinx.coroutines.launch
@@ -266,7 +267,11 @@ fun MenuItemHorizontalCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = item.iconEmoji, fontSize = 40.sp)
+                MenuItemImage(
+                    item = item,
+                    modifier = Modifier.fillMaxSize(),
+                    fallbackEmojiSize = 40.sp
+                )
                 if (item.isPromo) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),

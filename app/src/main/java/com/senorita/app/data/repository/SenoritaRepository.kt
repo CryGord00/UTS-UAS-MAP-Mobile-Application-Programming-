@@ -58,6 +58,8 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     private val orderDao = database.orderDao()
     private val syncQueueDao = database.syncQueueDao()
     private val notificationDao = database.notificationDao()
+    private val rewardDao = database.rewardDao()
+    private val pointTransactionDao = database.pointTransactionDao()
     private val connectivityObserver = ConnectivityObserver(appContext)
 
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -92,6 +94,12 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
     private val _notifications = MutableStateFlow<List<NotificationItem>>(emptyList())
     val notifications: StateFlow<List<NotificationItem>> = _notifications.asStateFlow()
+
+    private val _rewards = MutableStateFlow<List<Reward>>(MockData.rewards)
+    val rewards: StateFlow<List<Reward>> = _rewards.asStateFlow()
+
+    private val _pointTransactions = MutableStateFlow<List<PointTransaction>>(preferencesManager.getPointTransactions())
+    val pointTransactions: StateFlow<List<PointTransaction>> = _pointTransactions.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
     private val _isRefreshing = MutableStateFlow(false)
@@ -149,6 +157,22 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         repositoryScope.launch {
             notificationDao.observeAll().collect { entities ->
                 _notifications.value = entities.map { it.toDomain() }
+            }
+        }
+
+        repositoryScope.launch {
+            rewardDao.observeAll().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    _rewards.value = entities.map { it.toDomain() }
+                }
+            }
+        }
+
+        repositoryScope.launch {
+            pointTransactionDao.observeAll().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    _pointTransactions.value = entities.map { it.toDomain() }
+                }
             }
         }
     }
@@ -219,8 +243,10 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     private suspend fun seedInitialLocalDataIfNeeded() {
-        if (menuDao.count() == 0) {
-            menuDao.upsertAll(MockData.menuItems.map { it.toEntity() })
+        val existingMenuIds = menuDao.getAll().map { it.id }.toSet()
+        val missingMenus = MockData.menuItems.filter { it.id !in existingMenuIds }
+        if (missingMenus.isNotEmpty()) {
+            menuDao.upsertAll(missingMenus.map { it.toEntity() })
         }
         if (outletDao.count() == 0) {
             outletDao.upsertAll(MockData.outlets.map { it.toEntity() })
@@ -242,6 +268,18 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
             notificationDao.upsertAll(
                 MockData.notifications.mapIndexed { index, item ->
                     item.toEntity(createdAt = baseTime - (index * 60_000L))
+                }
+            )
+        }
+        if (rewardDao.count() == 0) {
+            rewardDao.upsertAll(MockData.rewards.map { it.toEntity() })
+        }
+        if (pointTransactionDao.count() == 0) {
+            val baseTime = System.currentTimeMillis()
+            val initialTxs = preferencesManager.getPointTransactions()
+            pointTransactionDao.upsertAll(
+                initialTxs.mapIndexed { index, tx ->
+                    tx.toEntity(createdAt = baseTime - (index * 60_000L))
                 }
             )
         }
@@ -283,7 +321,8 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                         discountPercent = remote.discountPercent
                     )
                 }
-                menuDao.replaceAll(mapped.map { it.toEntity() })
+                // Merge remote menu updates into Room without deleting extra catalog items
+                menuDao.upsertAll(mapped.map { it.toEntity() })
                 Log.d(TAG, "Cached ${mapped.size} menus from Supabase into Room.")
             }
             true
@@ -672,6 +711,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         runCatching { SupabaseManager.auth.signOut() }
         preferencesManager.logout()
         clearCart()
+        pointTransactionDao.clearAll()
         orderDao.deleteAllSynced()
         if (orderDao.count() == 0) {
             val now = System.currentTimeMillis()
@@ -693,6 +733,12 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                 }
             )
         }
+        val baseTime = System.currentTimeMillis()
+        pointTransactionDao.upsertAll(
+            preferencesManager.getPointTransactions().mapIndexed { index, tx ->
+                tx.toEntity(createdAt = baseTime - (index * 60_000L))
+            }
+        )
     }
 
     fun completeOrder(orderId: String) {
@@ -863,16 +909,15 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         val pointsEarned = (total / 10000).toInt() * 10
         preferencesManager.addPoints(pointsEarned)
         syncPointsToSupabase(preferencesManager.getUserPoints())
-        val currentDate = SimpleDateFormat("dd MMM yyyy", Locale("id", "ID")).format(Date())
-        preferencesManager.addPointTransaction(
-            PointTransaction(
-                id = "pt_${System.currentTimeMillis()}",
-                title = "Cashback Pesanan #${order.id}",
-                points = pointsEarned,
-                isEarned = true,
-                date = currentDate
-            )
+        val currentDate = SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("id-ID")).format(Date())
+        val pointTx = PointTransaction(
+            id = "pt_${System.currentTimeMillis()}",
+            title = "Cashback Pesanan #${order.id}",
+            points = pointsEarned,
+            isEarned = true,
+            date = currentDate
         )
+        addPointTransaction(pointTx)
 
         clearCart()
         return order
@@ -1049,6 +1094,14 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
 
     fun getOrderById(orderId: String): Order? {
         return _orders.value.find { it.id == orderId }
+    }
+
+    fun addPointTransaction(transaction: PointTransaction) {
+        preferencesManager.addPointTransaction(transaction)
+        val now = System.currentTimeMillis()
+        repositoryScope.launch {
+            pointTransactionDao.upsert(transaction.toEntity(createdAt = now))
+        }
     }
 
     fun markNotificationAsRead(notificationId: String) {

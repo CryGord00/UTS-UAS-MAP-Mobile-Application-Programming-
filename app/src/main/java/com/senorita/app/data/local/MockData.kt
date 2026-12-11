@@ -207,6 +207,23 @@ object MockData {
             id = "menu_27", name = "Mango Pudding", category = "Dessert", price = 22000.0,
             description = "Puding mangga dingin dengan potongan buah mangga segar.",
             rating = 4.6, reviewCount = 42, iconEmoji = "🥭"
+        ),
+        MenuItem(
+            id = "menu_28", name = "Matcha Tiramisu", category = "Dessert", price = 31000.0,
+            description = "Lapisan mascarpone lembut dengan matcha Jepang dan taburan bubuk green tea.",
+            rating = 4.9, reviewCount = 74, iconEmoji = "🍰", isPopular = true, isPromo = true, discountPercent = 10
+        ),
+        MenuItem(
+            id = "menu_29", name = "Calamari Crispy", category = "Appetizer", price = 29000.0,
+            description = "Cumi goreng tepung renyah disajikan dengan saus tartar lemon segar.",
+            rating = 4.8, reviewCount = 63, iconEmoji = "🦑"
+        ),
+        MenuItem(
+            id = "menu_30", name = "Iced Caramel Macchiato", category = "Beverages", price = 27000.0,
+            description = "Espresso dengan susu dingin, sirup vanila, dan saus karamel gurih.",
+            rating = 4.8, reviewCount = 109, iconEmoji = "🧋",
+            sizes = listOf("Reguler" to 0.0, "Large" to 5000.0),
+            temperatureOptions = listOf("Cold (Ice)", "Hot")
         )
     )
 

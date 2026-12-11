@@ -13,7 +13,7 @@ import com.senorita.app.data.model.Outlet
 import com.senorita.app.data.repository.SenoritaRepository
 import kotlinx.coroutines.flow.StateFlow
 
-class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
+class OrderViewModel(private val repository: SenoritaRepository) : ViewModel() {
 
     val orders: StateFlow<List<Order>> = repository.orders
     val orderSyncStatuses: StateFlow<Map<String, SyncStatus>> = repository.orderSyncStatuses
@@ -51,6 +51,10 @@ class OrderViewModel(val repository: SenoritaRepository) : ViewModel() {
             clearTableSelection()
         }
         repository.selectOutlet(outlet)
+    }
+
+    fun setOrderType(orderType: OrderType) {
+        repository.setOrderType(orderType)
     }
 
     fun clearTableSelection() {

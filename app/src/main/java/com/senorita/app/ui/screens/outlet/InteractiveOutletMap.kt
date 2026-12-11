@@ -32,7 +32,9 @@ import coil.compose.AsyncImage
 import com.senorita.app.data.model.Outlet
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.IconFactory
+import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -47,12 +49,26 @@ import org.maplibre.geojson.Point
 
 private const val STYLE_URL = "https://styles.maptoolkit.org/summer.json"
 private const val LOCATION_SOURCE = "senorita-location"
+private const val OUTLET_FOCUS_ZOOM = 16.5
+private const val CAMERA_ANIMATION_MS = 1000
 
 @Suppress("DEPRECATION")
 @Composable
-internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
+internal fun InteractiveOutletMap(
+    outlets: List<Outlet>,
+    position: Location?,
+    focusedOutlet: Outlet? = null,
+    focusRequestCount: Int = 0,
+    onOutletSelected: (Outlet) -> Unit = {},
+    onResetView: () -> Unit = {}
+) {
     if (LocalInspectionMode.current) {
-        DraggableMap()
+        DraggableMap(
+            outlets = outlets,
+            focusedOutlet = focusedOutlet,
+            focusRequestCount = focusRequestCount,
+            onResetView = onResetView
+        )
         return
     }
 
@@ -65,20 +81,24 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
     }
     var map by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
     var source by remember(mapView) { mutableStateOf<GeoJsonSource?>(null) }
+    var markersByOutletId by remember(mapView) { mutableStateOf<Map<String, Marker>>(emptyMap()) }
     var failed by remember(mapView) { mutableStateOf(false) }
     val coordinates = remember(outlets) { outlets.map { LatLng(it.latitude, it.longitude) } }
     val padding = (36 * context.resources.displayMetrics.density).toInt()
+    val currentOnOutletSelected by rememberUpdatedState(onOutletSelected)
 
-    fun showOutlets(target: MapLibreMap) {
-        when {
-            coordinates.size > 1 -> target.moveCamera(
-                CameraUpdateFactory.newLatLngBounds(
-                    LatLngBounds.Builder().includes(coordinates).build(), padding
-                )
+    fun showOutlets(target: MapLibreMap, animate: Boolean = false) {
+        val update = when {
+            coordinates.size > 1 -> CameraUpdateFactory.newLatLngBounds(
+                LatLngBounds.Builder().includes(coordinates).build(), padding
             )
-            coordinates.size == 1 -> target.moveCamera(
-                CameraUpdateFactory.newLatLngZoom(coordinates.single(), 14.0)
-            )
+            coordinates.size == 1 -> CameraUpdateFactory.newLatLngZoom(coordinates.single(), 14.0)
+            else -> null
+        } ?: return
+        if (animate) {
+            target.animateCamera(update, CAMERA_ANIMATION_MS)
+        } else {
+            target.moveCamera(update)
         }
     }
 
@@ -128,13 +148,48 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
         activeMap.clear()
         val pin = checkNotNull(ContextCompat.getDrawable(context, R.drawable.ic_outlet_pin))
         val icon = IconFactory.getInstance(context).fromBitmap(pin.toBitmap())
-        outlets.zip(coordinates).forEach { (outlet, point) ->
-            activeMap.addMarker(
-                MarkerOptions().position(point).icon(icon)
-                    .title(outlet.name).snippet(outlet.address)
-            )
+        val markerMap = buildMap<String, Marker> {
+            outlets.zip(coordinates).forEach { (outlet, point) ->
+                val marker = activeMap.addMarker(
+                    MarkerOptions().position(point).icon(icon)
+                        .title(outlet.name).snippet(outlet.address)
+                )
+                put(outlet.id, marker)
+            }
         }
-        mapView.post { if (map === activeMap) showOutlets(activeMap) }
+        markersByOutletId = markerMap
+        val markerToOutlet = markerMap.entries.associate { (id, marker) ->
+            marker to outlets.first { it.id == id }
+        }
+        activeMap.setOnMarkerClickListener { clickedMarker ->
+            markerToOutlet[clickedMarker]?.let { outlet ->
+                currentOnOutletSelected(outlet)
+                true
+            } ?: false
+        }
+        mapView.post {
+            if (map === activeMap && focusedOutlet == null) {
+                showOutlets(activeMap, animate = false)
+            }
+        }
+    }
+
+    LaunchedEffect(map, focusedOutlet, focusRequestCount, markersByOutletId) {
+        val activeMap = map ?: return@LaunchedEffect
+        val target = focusedOutlet ?: return@LaunchedEffect
+        if (focusRequestCount <= 0) return@LaunchedEffect
+
+        val cameraPosition = CameraPosition.Builder()
+            .target(LatLng(target.latitude, target.longitude))
+            .zoom(OUTLET_FOCUS_ZOOM)
+            .build()
+        activeMap.animateCamera(
+            CameraUpdateFactory.newCameraPosition(cameraPosition),
+            CAMERA_ANIMATION_MS
+        )
+        markersByOutletId[target.id]?.let { marker ->
+            activeMap.selectMarker(marker)
+        }
     }
 
     LaunchedEffect(source, position) {
@@ -148,7 +203,12 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
         key(mapView) { AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize()) }
         val activeMap = map
         if (activeMap == null || failed) {
-            DraggableMap()
+            DraggableMap(
+                outlets = outlets,
+                focusedOutlet = focusedOutlet,
+                focusRequestCount = focusRequestCount,
+                onResetView = onResetView
+            )
             Text(
                 if (failed) "Peta online belum tersedia" else "Memuat peta interaktif",
                 Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.surface).padding(4.dp),
@@ -165,7 +225,11 @@ internal fun InteractiveOutletMap(outlets: List<Outlet>, position: Location?) {
                 MapButton(Icons.Filled.Remove, "Perkecil peta") {
                     activeMap.animateCamera(CameraUpdateFactory.zoomOut())
                 }
-                MapButton(Icons.Filled.Refresh, "Tampilkan semua outlet") { showOutlets(activeMap) }
+                MapButton(Icons.Filled.Refresh, "Tampilkan semua outlet") {
+                    activeMap.deselectMarkers()
+                    showOutlets(activeMap, animate = true)
+                    onResetView()
+                }
                 position?.let { current ->
                     MapButton(Icons.Filled.MyLocation, "Pusatkan ke lokasi saya") {
                         activeMap.animateCamera(CameraUpdateFactory.newLatLngZoom(

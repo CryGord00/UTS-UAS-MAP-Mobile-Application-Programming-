@@ -1,5 +1,6 @@
 package com.senorita.app.data.remote
 
+import com.senorita.app.BuildConfig
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.gotrue.Auth
@@ -8,8 +9,8 @@ import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
 
 object SupabaseManager {
-    const val SUPABASE_URL = "https://obnuvjizbksosoerbkbl.supabase.co"
-    const val SUPABASE_ANON_KEY = "sb_publishable_u1NB2qXTpPvWV-mskWQmwQ_XR-EOgtm"
+    val SUPABASE_URL: String = BuildConfig.SUPABASE_URL
+    val SUPABASE_ANON_KEY: String = BuildConfig.SUPABASE_ANON_KEY
 
     val client: SupabaseClient by lazy {
         createSupabaseClient(

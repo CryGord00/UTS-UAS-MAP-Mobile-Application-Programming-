@@ -91,3 +91,23 @@ data class NotificationEntity(
     val isRead: Boolean = false,
     val type: String = "Promo"
 )
+
+@Entity(tableName = "rewards")
+data class RewardEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val pointsCost: Int,
+    val description: String,
+    val discountAmount: Double,
+    val validUntil: String
+)
+
+@Entity(tableName = "point_transactions")
+data class PointTransactionEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val points: Int,
+    val isEarned: Boolean,
+    val date: String,
+    val createdAt: Long
+)

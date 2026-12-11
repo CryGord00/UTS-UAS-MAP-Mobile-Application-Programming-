@@ -6,6 +6,8 @@ import com.senorita.app.data.model.NotificationItem
 import com.senorita.app.data.model.Order
 import com.senorita.app.data.model.OrderStatus
 import com.senorita.app.data.model.OrderType
+import com.senorita.app.data.model.PointTransaction
+import com.senorita.app.data.model.Reward
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -85,5 +87,20 @@ class EntityMappersTest {
         )
         val restored = original.toEntity(createdAt = 123456L).toDomain()
         assertEquals(original, restored)
+    }
+
+    @Test
+    fun rewardAndPointTransaction_roundTripThroughRoomEntity() {
+        val reward = MockData.rewards.first()
+        assertEquals(reward, reward.toEntity().toDomain())
+
+        val tx = PointTransaction(
+            id = "pt_100",
+            title = "Cashback Pesanan #SNR-100",
+            points = 50,
+            isEarned = true,
+            date = "11 Des 2026"
+        )
+        assertEquals(tx, tx.toEntity(createdAt = 999L).toDomain())
     }
 }

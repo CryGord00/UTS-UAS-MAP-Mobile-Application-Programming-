@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.repository.SenoritaRepository
+import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SenoritaTextField
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
@@ -128,10 +129,15 @@ fun MenuDetailScreen(
                     Box(
                         modifier = Modifier
                             .size(190.dp)
-                            .background(Color.White.copy(alpha = .48f), CircleShape),
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = .48f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = item.iconEmoji, fontSize = 100.sp)
+                        MenuItemImage(
+                            item = item,
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackEmojiSize = 100.sp
+                        )
                     }
                     Surface(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 18.dp),

@@ -11,9 +11,11 @@ import androidx.room.RoomDatabase
         OutletEntity::class,
         OrderEntity::class,
         SyncQueueEntity::class,
-        NotificationEntity::class
+        NotificationEntity::class,
+        RewardEntity::class,
+        PointTransactionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SenoritaDatabase : RoomDatabase() {
@@ -22,6 +24,8 @@ abstract class SenoritaDatabase : RoomDatabase() {
     abstract fun orderDao(): OrderDao
     abstract fun syncQueueDao(): SyncQueueDao
     abstract fun notificationDao(): NotificationDao
+    abstract fun rewardDao(): RewardDao
+    abstract fun pointTransactionDao(): PointTransactionDao
 
     companion object {
         @Volatile

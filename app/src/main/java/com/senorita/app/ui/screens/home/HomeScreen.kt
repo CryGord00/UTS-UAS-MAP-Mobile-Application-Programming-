@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.MockData
 import com.senorita.app.data.local.db.SyncStatusSummary
 import com.senorita.app.data.model.MenuItem
+import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SyncStatusHeaderChip
 import com.senorita.app.ui.theme.SENORITATheme
 import com.senorita.app.ui.viewmodel.MenuViewModel
@@ -403,13 +404,17 @@ fun PopularMenuItemCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(100.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(12.dp)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = item.iconEmoji, fontSize = 52.sp)
+                MenuItemImage(
+                    item = item,
+                    modifier = Modifier.fillMaxSize(),
+                    fallbackEmojiSize = 52.sp
+                )
                 Surface(
                     modifier = Modifier.align(Alignment.TopStart).padding(7.dp),
                     shape = RoundedCornerShape(50),

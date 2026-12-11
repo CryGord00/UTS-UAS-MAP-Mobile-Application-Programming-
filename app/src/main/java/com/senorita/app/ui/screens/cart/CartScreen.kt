@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +34,7 @@ import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.model.CartItem
 import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.repository.SenoritaRepository
+import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
@@ -338,13 +340,18 @@ fun CartItemCard(
             Box(
                 modifier = Modifier
                     .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(
                         MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = cartItem.menuItem.iconEmoji, fontSize = 36.sp)
+                MenuItemImage(
+                    item = cartItem.menuItem,
+                    modifier = Modifier.fillMaxSize(),
+                    fallbackEmojiSize = 36.sp
+                )
             }
 
             Spacer(modifier = Modifier.width(12.dp))

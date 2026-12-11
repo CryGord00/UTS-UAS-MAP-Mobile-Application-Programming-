@@ -141,3 +141,33 @@ interface NotificationDao {
     @Query("UPDATE notifications SET isRead = 1 WHERE isRead = 0")
     suspend fun markAllAsRead()
 }
+
+@Dao
+interface RewardDao {
+    @Query("SELECT * FROM rewards ORDER BY pointsCost ASC")
+    fun observeAll(): Flow<List<RewardEntity>>
+
+    @Query("SELECT COUNT(*) FROM rewards")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rewards: List<RewardEntity>)
+}
+
+@Dao
+interface PointTransactionDao {
+    @Query("SELECT * FROM point_transactions ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<PointTransactionEntity>>
+
+    @Query("SELECT COUNT(*) FROM point_transactions")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(transaction: PointTransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(transactions: List<PointTransactionEntity>)
+
+    @Query("DELETE FROM point_transactions")
+    suspend fun clearAll()
+}

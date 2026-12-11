@@ -7,6 +7,8 @@ import com.senorita.app.data.model.Order
 import com.senorita.app.data.model.OrderStatus
 import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.model.Outlet
+import com.senorita.app.data.model.PointTransaction
+import com.senorita.app.data.model.Reward
 import com.senorita.app.data.remote.model.SupabaseOrder
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -174,6 +176,42 @@ fun NotificationEntity.toDomain(): NotificationItem = NotificationItem(
     timestamp = timestampLabel,
     isRead = isRead,
     type = type
+)
+
+fun Reward.toEntity(): RewardEntity = RewardEntity(
+    id = id,
+    title = title,
+    pointsCost = pointsCost,
+    description = description,
+    discountAmount = discountAmount,
+    validUntil = validUntil
+)
+
+fun RewardEntity.toDomain(): Reward = Reward(
+    id = id,
+    title = title,
+    pointsCost = pointsCost,
+    description = description,
+    discountAmount = discountAmount,
+    validUntil = validUntil
+)
+
+fun PointTransaction.toEntity(createdAt: Long = System.currentTimeMillis()): PointTransactionEntity =
+    PointTransactionEntity(
+        id = id,
+        title = title,
+        points = points,
+        isEarned = isEarned,
+        date = date,
+        createdAt = createdAt
+    )
+
+fun PointTransactionEntity.toDomain(): PointTransaction = PointTransaction(
+    id = id,
+    title = title,
+    points = points,
+    isEarned = isEarned,
+    date = date
 )
 
 private fun pairsToJson(pairs: List<Pair<String, Double>>): String =

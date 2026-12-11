@@ -165,7 +165,7 @@ fun ChooseOutletScreen(
                     },
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        orderViewModel.repository.setOrderType(
+                        orderViewModel.setOrderType(
                             OrderType.DINE_IN
                         )
                     }
@@ -191,7 +191,7 @@ fun ChooseOutletScreen(
                     },
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        orderViewModel.repository.setOrderType(
+                        orderViewModel.setOrderType(
                             OrderType.TAKEAWAY
                         )
                     }

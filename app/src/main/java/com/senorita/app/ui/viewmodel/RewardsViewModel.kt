@@ -5,10 +5,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
-import com.senorita.app.data.local.MockData
+import androidx.lifecycle.viewModelScope
 import com.senorita.app.data.model.PointTransaction
 import com.senorita.app.data.model.Reward
 import com.senorita.app.data.repository.SenoritaRepository
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,15 +21,30 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
     var pointsBalance by mutableStateOf(preferencesManager.getUserPoints())
     var redemptionMessage by mutableStateOf<String?>(null)
 
+    private var rewardsCatalog by mutableStateOf(repository.rewards.value)
     val pointTransactions = mutableStateListOf<PointTransaction>().apply {
-        addAll(preferencesManager.getPointTransactions())
+        addAll(repository.pointTransactions.value)
+    }
+
+    init {
+        viewModelScope.launch {
+            repository.rewards.collect { rewardsList ->
+                rewardsCatalog = rewardsList
+            }
+        }
+        viewModelScope.launch {
+            repository.pointTransactions.collect { txs ->
+                pointTransactions.clear()
+                pointTransactions.addAll(txs)
+            }
+        }
     }
 
     fun refreshPoints() {
         pointsBalance = preferencesManager.getUserPoints()
 
         pointTransactions.clear()
-        pointTransactions.addAll(preferencesManager.getPointTransactions())
+        pointTransactions.addAll(repository.pointTransactions.value)
     }
 
     fun redeemReward(reward: Reward): Boolean {
@@ -37,7 +53,7 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
             refreshPoints()
 
             val currentDate = try {
-                SimpleDateFormat("dd MMM yyyy", Locale("id", "ID")).format(Date())
+                SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("id-ID")).format(Date())
             } catch (_: Exception) {
                 "Hari ini"
             }
@@ -49,8 +65,7 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
                 isEarned = false,
                 date = currentDate
             )
-            pointTransactions.add(0, newTransaction)
-            preferencesManager.savePointTransactions(pointTransactions)
+            repository.addPointTransaction(newTransaction)
             repository.addNotification(
                 title = "Voucher ${reward.title} Aktif",
                 message = "Kamu berhasil menukarkan ${reward.pointsCost} poin. Gunakan voucher saat checkout!",
@@ -65,7 +80,7 @@ class RewardsViewModel(private val repository: SenoritaRepository) : ViewModel()
         }
     }
 
-    fun getAvailableRewards(): List<Reward> = MockData.rewards
+    fun getAvailableRewards(): List<Reward> = rewardsCatalog
 
     fun getPointTransactions(): List<PointTransaction> = pointTransactions
 }

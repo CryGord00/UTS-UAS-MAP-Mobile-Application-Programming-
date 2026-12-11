@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.compose.rememberNavController
-import com.senorita.app.data.local.PreferencesManager
 import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.navigation.SenoritaNavGraph
 import com.senorita.app.ui.theme.SENORITATheme
@@ -19,6 +19,7 @@ import com.senorita.app.ui.viewmodel.MenuViewModel
 import com.senorita.app.ui.viewmodel.OrderViewModel
 import com.senorita.app.ui.viewmodel.ProfileViewModel
 import com.senorita.app.ui.viewmodel.RewardsViewModel
+import com.senorita.app.ui.viewmodel.SenoritaViewModelFactory
 
 class MainActivity : AppCompatActivity() {
 
@@ -27,12 +28,15 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
 
         val repository = SenoritaRepository.getInstance(applicationContext)
-        val authViewModel = AuthViewModel(repository)
-        val menuViewModel = MenuViewModel(repository)
-        val cartViewModel = CartViewModel(repository)
-        val orderViewModel = OrderViewModel(repository)
-        val rewardsViewModel = RewardsViewModel(repository)
-        val profileViewModel = ProfileViewModel(repository)
+        val factory = SenoritaViewModelFactory(repository)
+        val viewModelProvider = ViewModelProvider(this, factory)
+
+        val authViewModel = viewModelProvider[AuthViewModel::class.java]
+        val menuViewModel = viewModelProvider[MenuViewModel::class.java]
+        val cartViewModel = viewModelProvider[CartViewModel::class.java]
+        val orderViewModel = viewModelProvider[OrderViewModel::class.java]
+        val rewardsViewModel = viewModelProvider[RewardsViewModel::class.java]
+        val profileViewModel = viewModelProvider[ProfileViewModel::class.java]
 
         setContent {
             SENORITATheme {
