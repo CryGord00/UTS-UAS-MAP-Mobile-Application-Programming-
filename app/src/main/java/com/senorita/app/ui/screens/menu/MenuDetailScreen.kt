@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -30,6 +31,7 @@ import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SenoritaTextField
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.MenuViewModel
 
 @Composable
@@ -74,7 +76,7 @@ fun MenuDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "Rp ${menuViewModel.calculateDetailTotal().toInt()}",
+                                text = formatRupiah(menuViewModel.calculateDetailTotal()),
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -121,28 +123,22 @@ fun MenuDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(250.dp)
+                        .height(280.dp)
                         .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(190.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = .48f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        MenuItemImage(
-                            item = item,
-                            modifier = Modifier.fillMaxSize(),
-                            fallbackEmojiSize = 100.sp
-                        )
-                    }
+                    MenuItemImage(
+                        item = item,
+                        modifier = Modifier.fillMaxSize(),
+                        fallbackEmojiSize = 100.sp,
+                        contentScale = ContentScale.Crop
+                    )
                     Surface(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 20.dp, top = 18.dp),
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .92f)
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = .94f),
+                        shadowElevation = 2.dp
                     ) {
                         Text(
                             text = item.category,
@@ -155,7 +151,8 @@ fun MenuDetailScreen(
                         Surface(
                             modifier = Modifier.align(Alignment.TopEnd).padding(end = 20.dp, top = 18.dp),
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = MaterialTheme.colorScheme.tertiary,
+                            shadowElevation = 2.dp
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -209,7 +206,7 @@ fun MenuDetailScreen(
                             Column {
                                 Text("Harga mulai dari", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    text = "Rp ${item.price.toInt()}",
+                                    text = formatRupiah(item.price),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -265,7 +262,7 @@ fun MenuDetailScreen(
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                 ) {
                                     Text(
-                                        text = if (extraPrice > 0) "$sizeName (+Rp ${extraPrice.toInt()})" else sizeName,
+                                        text = if (extraPrice > 0) "$sizeName (+${formatRupiah(extraPrice)})" else sizeName,
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                         ),
@@ -367,7 +364,7 @@ fun MenuDetailScreen(
                                     Text(text = addOn.first, style = MaterialTheme.typography.bodyMedium)
                                 }
                                 Text(
-                                    text = "+Rp ${addOn.second.toInt()}",
+                                    text = "+${formatRupiah(addOn.second)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )

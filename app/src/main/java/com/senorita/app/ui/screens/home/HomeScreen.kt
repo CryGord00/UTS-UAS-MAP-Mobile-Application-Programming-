@@ -36,6 +36,7 @@ import com.senorita.app.data.model.MenuItem
 import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SyncStatusHeaderChip
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.MenuViewModel
 import com.senorita.app.ui.viewmodel.OrderViewModel
 import com.senorita.app.ui.viewmodel.ProfileViewModel
@@ -461,7 +462,7 @@ fun PopularMenuItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Rp ${item.price.toInt()}",
+                    text = formatRupiah(item.price),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.primary
                 )

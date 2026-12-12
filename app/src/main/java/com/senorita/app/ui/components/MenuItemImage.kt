@@ -38,7 +38,7 @@ fun menuDrawableResOrNull(menuId: String): Int? = when (menuId) {
     "menu_18" -> R.drawable.menu_18
     "menu_19" -> R.drawable.menu_19
     "menu_20" -> R.drawable.menu_20
-    "menu_21" -> R.drawable.ice_tea
+    "menu_21" -> R.drawable.menu_21
     "menu_22" -> R.drawable.menu_22
     "menu_23" -> R.drawable.menu_23
     "menu_24" -> R.drawable.menu_24

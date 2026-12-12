@@ -37,6 +37,7 @@ import com.senorita.app.data.local.MockData
 import com.senorita.app.data.model.MenuItem
 import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.MenuViewModel
 import kotlinx.coroutines.launch
 
@@ -326,7 +327,7 @@ fun MenuItemHorizontalCard(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Rp ${item.price.toInt()}",
+                    text = formatRupiah(item.price),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.primary
                 )

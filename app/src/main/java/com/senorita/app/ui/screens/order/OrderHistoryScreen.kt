@@ -30,6 +30,7 @@ import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.components.OrderSyncChip
 import com.senorita.app.ui.components.SyncStatusBanner
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.OrderViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -317,7 +318,7 @@ fun OrderHistoryCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Text(
-                    text = "Rp ${order.totalAmount.toInt()}",
+                    text = formatRupiah(order.totalAmount),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary

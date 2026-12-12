@@ -38,6 +38,7 @@ import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.CartViewModel
 
 @Composable
@@ -70,7 +71,7 @@ fun CartScreen(
                             Column {
                                 Text(text = "Total pembayaran", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    text = "Rp ${cartViewModel.getTotal().toInt()}",
+                                    text = formatRupiah(cartViewModel.getTotal()),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -206,7 +207,7 @@ fun CartScreen(
                                                 Column {
                                                     Text(voucher.title, fontWeight = FontWeight.SemiBold)
                                                     Text(
-                                                        "Hemat Rp ${voucher.discountAmount.toInt()}",
+                                                        "Hemat ${formatRupiah(voucher.discountAmount)}",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.secondary
                                                     )
@@ -222,7 +223,7 @@ fun CartScreen(
                             }
                             if (appliedVoucher != null) {
                                 Text(
-                                    text = "Voucher aktif · Hemat Rp ${appliedVoucher!!.discountAmount.toInt()}",
+                                    text = "Voucher aktif · Hemat ${formatRupiah(appliedVoucher!!.discountAmount)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
@@ -250,7 +251,7 @@ fun CartScreen(
                             ) {
                                 Text(text = "Subtotal", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "Rp ${cartViewModel.getSubtotal().toInt()}",
+                                    text = formatRupiah(cartViewModel.getSubtotal()),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -263,7 +264,7 @@ fun CartScreen(
                                 ) {
                                     Text(text = "Diskon Voucher", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
                                     Text(
-                                        text = "-Rp ${cartViewModel.getDiscount().toInt()}",
+                                        text = "-${formatRupiah(cartViewModel.getDiscount())}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.secondary
                                     )
@@ -277,7 +278,7 @@ fun CartScreen(
                             ) {
                                 Text(text = "Pajak & Layanan (10%)", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "Rp ${cartViewModel.getTaxAndService().toInt()}",
+                                    text = formatRupiah(cartViewModel.getTaxAndService()),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -293,7 +294,7 @@ fun CartScreen(
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = "Rp ${cartViewModel.getTotal().toInt()}",
+                                    text = formatRupiah(cartViewModel.getTotal()),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -380,7 +381,7 @@ fun CartItemCard(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Rp ${cartItem.totalPrice.toInt()}",
+                    text = formatRupiah(cartItem.totalPrice),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )

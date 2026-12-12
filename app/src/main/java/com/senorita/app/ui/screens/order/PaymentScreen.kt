@@ -32,6 +32,7 @@ import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.CartViewModel
 import com.senorita.app.ui.viewmodel.OrderViewModel
 
@@ -90,7 +91,7 @@ fun PaymentScreen(
                         )
 
                         Text(
-                            text = "Rp ${cartViewModel.getTotal().toInt()}",
+                            text = formatRupiah(cartViewModel.getTotal()),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
@@ -178,7 +179,7 @@ fun PaymentScreen(
                             Spacer(modifier = Modifier.width(12.dp))
 
                             Text(
-                                text = "Rp ${cartItem.totalPrice.toInt()}",
+                                text = formatRupiah(cartItem.totalPrice),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -203,7 +204,7 @@ fun PaymentScreen(
                         )
 
                         Text(
-                            text = "Rp ${cartViewModel.getTotal().toInt()}",
+                            text = formatRupiah(cartViewModel.getTotal()),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary

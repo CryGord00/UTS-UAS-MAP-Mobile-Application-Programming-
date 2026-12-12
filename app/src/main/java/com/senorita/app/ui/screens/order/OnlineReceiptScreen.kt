@@ -25,6 +25,7 @@ import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
 import com.senorita.app.ui.theme.SENORITATheme
+import com.senorita.app.ui.utils.formatRupiah
 import com.senorita.app.ui.viewmodel.OrderViewModel
 import com.senorita.app.R
 
@@ -223,7 +224,7 @@ fun OnlineReceiptScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
 
                                 Text(
-                                    text = "Rp ${cartItem.totalPrice.toInt()}",
+                                    text = formatRupiah(cartItem.totalPrice),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -248,14 +249,14 @@ fun OnlineReceiptScreen(
 
                         ReceiptInfoRow(
                             label = "Subtotal",
-                            value = "Rp ${order.subtotal.toInt()}"
+                            value = formatRupiah(order.subtotal)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
                         if (order.discount > 0) {
                             ReceiptInfoRow(
                                 label = "Diskon Voucher",
-                                value = "-Rp ${order.discount.toInt()}",
+                                value = "-${formatRupiah(order.discount)}",
                                 valueColor = MaterialTheme.colorScheme.secondary
                             )
 
@@ -263,7 +264,7 @@ fun OnlineReceiptScreen(
                         }
                         ReceiptInfoRow(
                             label = "Pajak & Layanan",
-                            value = "Rp ${order.taxAndService.toInt()}"
+                            value = formatRupiah(order.taxAndService)
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         ReceiptDivider()
@@ -286,7 +287,7 @@ fun OnlineReceiptScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = "Rp ${order.totalAmount.toInt()}",
+                                    text = formatRupiah(order.totalAmount),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
