@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.senorita.app.data.local.MockData
 import com.senorita.app.data.local.db.SyncStatusSummary
 import com.senorita.app.data.model.MenuItem
+import com.senorita.app.data.model.OrderType
 import com.senorita.app.ui.components.MenuItemImage
 import com.senorita.app.ui.components.SyncStatusHeaderChip
 import com.senorita.app.ui.theme.SENORITATheme
@@ -242,7 +243,17 @@ fun HomeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
-                            if (title == "Find Store") onNavigateToOutletLocation() else onNavigateToMenu()
+                            when (title) {
+                                "Dine-in" -> {
+                                    orderViewModel?.setOrderType(OrderType.DINE_IN)
+                                    onNavigateToMenu()
+                                }
+                                "Take Away" -> {
+                                    orderViewModel?.setOrderType(OrderType.TAKEAWAY)
+                                    onNavigateToMenu()
+                                }
+                                else -> onNavigateToOutletLocation()
+                            }
                         },
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

@@ -63,6 +63,7 @@ class EntityMappersTest {
 
         val entity = order.toEntity(userId = "user-1", syncStatus = SyncStatus.PENDING_CREATE)
         val restored = entity.toDomain()
+        val supabaseDto = entity.toSupabaseOrder(fallbackUserId = "user-1")
 
         assertEquals(order.id, restored.id)
         assertEquals(order.orderType, restored.orderType)
@@ -73,6 +74,8 @@ class EntityMappersTest {
         assertEquals("Large", restored.items.first().selectedSize)
         assertEquals(2, restored.items.first().quantity)
         assertEquals(listOf("Extra Cheese" to 4000.0), restored.items.first().selectedAddOns)
+        assertEquals(entity.itemsJson, supabaseDto.itemsJson)
+        assertEquals(1, jsonToCartItems(supabaseDto.itemsJson.orEmpty()).size)
     }
 
     @Test

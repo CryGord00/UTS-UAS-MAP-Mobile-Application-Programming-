@@ -1,10 +1,14 @@
 package com.senorita.app.ui.screens.outlet
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -26,6 +30,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +57,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -66,6 +74,16 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val LOCATION_PERMISSION_PREFERENCES = "location_permission_preferences"
+private const val LOCATION_PERMISSION_REQUESTED_KEY = "location_permission_requested"
+
+private enum class LocationPermissionStatus {
+    GRANTED,
+    NOT_REQUESTED,
+    DENIED,
+    PERMANENTLY_DENIED
+}
+
 @Composable
 fun OutletLocationScreen(
     outlets: List<Outlet> = MockData.outlets,
@@ -74,11 +92,19 @@ fun OutletLocationScreen(
     var searchQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
     val isPreview = LocalInspectionMode.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val permissionPreferences = remember(context) {
+        context.getSharedPreferences(LOCATION_PERMISSION_PREFERENCES, Context.MODE_PRIVATE)
+    }
     var position by remember { mutableStateOf<Location?>(null) }
     var findingLocation by remember { mutableStateOf(false) }
     var locationError by remember { mutableStateOf<String?>(null) }
     var focusedOutlet by remember { mutableStateOf<Outlet?>(null) }
     var focusRequestCount by remember { mutableIntStateOf(0) }
+    var permissionRequestedBefore by remember(context) {
+        mutableStateOf(permissionPreferences.getBoolean(LOCATION_PERMISSION_REQUESTED_KEY, false))
+    }
+    var permissionCheckVersion by remember { mutableIntStateOf(0) }
     val cancellation = remember { CancellationTokenSource() }
 
     fun focusOnOutlet(outlet: Outlet) {
@@ -97,13 +123,19 @@ fun OutletLocationScreen(
         hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
             hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
 
+    var locationPermissionGranted by remember(context, isPreview) {
+        mutableStateOf(if (isPreview) false else hasLocationPermission())
+    }
+
     fun findLocation() {
         val precise = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
         if (!precise && !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            locationError = "Izinkan akses lokasi di Pengaturan untuk mencari outlet terdekat."
+            locationPermissionGranted = false
+            locationError = "Izinkan akses lokasi untuk mencari outlet terdekat."
             return
         }
 
+        locationPermissionGranted = true
         findingLocation = true
         locationError = null
         val priority = if (precise) {
@@ -138,19 +170,78 @@ fun OutletLocationScreen(
 
     val locationPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { findLocation() }
+    ) {
+        locationPermissionGranted = hasLocationPermission()
+        permissionCheckVersion++
+        if (locationPermissionGranted) {
+            findLocation()
+        } else {
+            locationError = "Izin lokasi ditolak. Aktifkan izin lokasi untuk melihat jarak dan outlet terdekat."
+        }
+    }
+
+    val requestLocationPermission: () -> Unit = {
+        permissionRequestedBefore = true
+        permissionPreferences.edit()
+            .putBoolean(LOCATION_PERMISSION_REQUESTED_KEY, true)
+            .apply()
+        locationPermissions.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    // Re-check location permission when returning from system App Settings
+    DisposableEffect(lifecycleOwner, context, isPreview) {
+        if (isPreview) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    val grantedNow = hasLocationPermission()
+                    val wasGranted = locationPermissionGranted
+                    locationPermissionGranted = grantedNow
+                    permissionCheckVersion++
+                    if (grantedNow && (!wasGranted || position == null) && !findingLocation) {
+                        findLocation()
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+
+    val locationPermissionStatus = remember(
+        locationPermissionGranted,
+        permissionRequestedBefore,
+        permissionCheckVersion
+    ) {
+        val activity = context.findHostActivity()
+        val canShowRationale = activity?.shouldShowRequestPermissionRationale(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == true || activity?.shouldShowRequestPermissionRationale(
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == true
+
+        when {
+            locationPermissionGranted -> LocationPermissionStatus.GRANTED
+            !permissionRequestedBefore -> LocationPermissionStatus.NOT_REQUESTED
+            canShowRationale -> LocationPermissionStatus.DENIED
+            else -> LocationPermissionStatus.PERMANENTLY_DENIED
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!isPreview) {
             if (hasLocationPermission()) {
                 findLocation()
+            } else if (!permissionRequestedBefore) {
+                requestLocationPermission()
             } else {
-                locationPermissions.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
+                locationError = "Izin lokasi belum aktif. Aktifkan izin lokasi untuk mencari outlet terdekat."
             }
         }
     }
@@ -211,35 +302,82 @@ fun OutletLocationScreen(
                 onResetView = { focusedOutlet = null }
             )
 
-            TextButton(
-                onClick = { findLocation() },
-                enabled = !findingLocation,
-                modifier = Modifier.padding(horizontal = 16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (findingLocation) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Filled.LocationOn, contentDescription = null)
+                when (locationPermissionStatus) {
+                    LocationPermissionStatus.GRANTED -> {
+                        TextButton(
+                            onClick = { findLocation() },
+                            enabled = !findingLocation
+                        ) {
+                            if (findingLocation) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.LocationOn, contentDescription = null)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when {
+                                    findingLocation -> "Mencari lokasi…"
+                                    position != null -> "Perbarui lokasi"
+                                    else -> "Coba lagi"
+                                }
+                            )
+                        }
+                    }
+                    LocationPermissionStatus.NOT_REQUESTED,
+                    LocationPermissionStatus.DENIED -> {
+                        TextButton(onClick = requestLocationPermission) {
+                            Icon(Icons.Filled.LocationOn, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Izinkan Lokasi")
+                        }
+                    }
+                    LocationPermissionStatus.PERMANENTLY_DENIED -> {
+                        TextButton(
+                            onClick = {
+                                val settingsIntent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                )
+                                runCatching { context.startActivity(settingsIntent) }
+                            }
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Buka Pengaturan Lokasi")
+                        }
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(when {
-                    findingLocation -> "Mencari lokasi…"
-                    position != null -> "Perbarui lokasi"
-                    else -> "Coba lagi"
-                })
             }
 
-            val locationStatus = locationError ?: position?.let { current ->
-                if (current.hasAccuracy()) {
-                    "Akurasi lokasi: ${current.accuracy.roundToInt()} m"
-                } else {
-                    "Lokasi ditemukan"
+            val locationStatus = when {
+                locationPermissionStatus == LocationPermissionStatus.PERMANENTLY_DENIED ->
+                    "Izin lokasi ditolak permanen. Buka Pengaturan aplikasi lalu aktifkan izin Lokasi."
+                locationError != null -> locationError
+                position != null -> position?.let { current ->
+                    if (current.hasAccuracy()) {
+                        "Akurasi lokasi: ${current.accuracy.roundToInt()} m"
+                    } else {
+                        "Lokasi ditemukan"
+                    }
                 }
+                else -> null
             }
             locationStatus?.let { message ->
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
+                    color = if (locationPermissionStatus != LocationPermissionStatus.GRANTED || locationError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -283,6 +421,12 @@ fun OutletLocationScreen(
             }
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 internal fun computeOutletNormalizedAnchor(outlet: Outlet, outlets: List<Outlet>): Pair<Float, Float> {

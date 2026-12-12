@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.senorita.app.data.local.PreferencesManager
+import com.senorita.app.data.model.OrderType
 import com.senorita.app.data.repository.SenoritaRepository
 import com.senorita.app.ui.components.SenoritaButton
 import com.senorita.app.ui.components.SenoritaTopAppBar
@@ -165,9 +166,17 @@ fun OnlineReceiptScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
+                        val orderTypeLabel = when (order.orderType) {
+                            OrderType.DINE_IN -> if (order.tableNumber.isNotBlank()) {
+                                "Dine In · Meja ${order.tableNumber}"
+                            } else {
+                                "Dine In"
+                            }
+                            OrderType.TAKEAWAY -> "Take Away"
+                        }
                         ReceiptInfoRow(
                             label = "Tipe",
-                            value = "${order.orderType.name} ${order.tableNumber}"
+                            value = orderTypeLabel
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         ReceiptInfoRow(
@@ -188,8 +197,7 @@ fun OnlineReceiptScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        order.items.forEach { cartItem ->
-
+                        if (order.items.isEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -197,38 +205,71 @@ fun OnlineReceiptScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-
-                                Column(
-                                    modifier = Modifier.weight(1f)
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${cartItem.quantity}x ${cartItem.menuItem.name}",
+                                        text = "Ringkasan Pesanan (${if (order.orderType == OrderType.DINE_IN) "Dine In" else "Take Away"})",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-
-                                    if (cartItem.selectedSize.isNotBlank()) {
-                                        Spacer(
-                                            modifier = Modifier.height(4.dp)
-                                        )
-
-                                        Text(
-                                            text = "Size: ${cartItem.selectedSize}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Rincian item belum tersimpan di server untuk pesanan lama ini.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-
                                 Spacer(modifier = Modifier.width(12.dp))
-
                                 Text(
-                                    text = formatRupiah(cartItem.totalPrice),
+                                    text = formatRupiah(order.subtotal),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                        } else {
+                            order.items.forEach { cartItem ->
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+
+                                    Column(
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "${cartItem.quantity}x ${cartItem.menuItem.name}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+
+                                        if (cartItem.selectedSize.isNotBlank()) {
+                                            Spacer(
+                                                modifier = Modifier.height(4.dp)
+                                            )
+
+                                            Text(
+                                                text = "Size: ${cartItem.selectedSize}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Text(
+                                        text = formatRupiah(cartItem.totalPrice),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 

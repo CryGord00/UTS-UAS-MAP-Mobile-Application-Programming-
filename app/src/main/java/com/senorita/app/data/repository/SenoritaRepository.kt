@@ -13,6 +13,7 @@ import com.senorita.app.data.local.db.SyncStatusSummary
 import com.senorita.app.data.local.db.toDomain
 import com.senorita.app.data.local.db.toEntity
 import com.senorita.app.data.local.db.toSupabaseOrder
+import com.senorita.app.data.local.db.toSupabaseOrderLegacy
 import com.senorita.app.data.model.CartItem
 import com.senorita.app.data.model.MenuItem
 import com.senorita.app.data.model.NotificationItem
@@ -675,10 +676,15 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                     return@mapNotNull null
                 }
 
+                val resolvedItemsJson = remote.itemsJson
+                    ?.takeIf { it.isNotBlank() && it != "[]" }
+                    ?: existing?.itemsJson?.takeIf { it.isNotBlank() }
+                    ?: "[]"
+
                 OrderEntity(
                     id = remote.id,
                     userId = remote.userId ?: userId,
-                    itemsJson = existing?.itemsJson ?: "[]",
+                    itemsJson = resolvedItemsJson,
                     orderType = remote.orderType,
                     outletName = remote.outletName,
                     tableNumber = remote.tableNumber.orEmpty(),
@@ -708,7 +714,12 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
+        if (connectivityObserver.checkIsOnline()) {
+            runCatching { syncPendingChanges() }
+        }
         runCatching { SupabaseManager.auth.signOut() }
+        syncQueueDao.deleteByKey(SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_PROFILE, "current"))
+        syncQueueDao.deleteByKey(SyncQueueEntity.keyFor(SyncQueueEntity.TYPE_POINTS, "current"))
         preferencesManager.logout()
         clearCart()
         pointTransactionDao.clearAll()
@@ -977,7 +988,7 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     private suspend fun processOrderSync(item: SyncQueueEntity): Boolean {
-        val currentUserId = SupabaseManager.auth.currentUserOrNull()?.id
+        val currentUserId = resolveAuthenticatedUser()?.id
         return when (item.operation) {
             SyncQueueEntity.OP_CREATE -> {
                 val orderEntity = orderDao.getById(item.entityId)
@@ -986,7 +997,16 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
                     return true
                 }
                 // Upsert prevents duplicates if a previous attempt succeeded on server before response arrived
-                SupabaseManager.postgrest["orders"].upsert(orderEntity.toSupabaseOrder(currentUserId))
+                try {
+                    SupabaseManager.postgrest["orders"].upsert(orderEntity.toSupabaseOrder(currentUserId))
+                } catch (e: Exception) {
+                    if (e.message?.contains("items_json", ignoreCase = true) == true) {
+                        Log.w(TAG, "Kolom items_json belum tersedia di tabel orders Supabase, fallback tanpa items_json.")
+                        SupabaseManager.postgrest["orders"].upsert(orderEntity.toSupabaseOrderLegacy(currentUserId))
+                    } else {
+                        throw e
+                    }
+                }
                 orderDao.updateSyncStatus(orderEntity.id, SyncStatus.SYNCED.name)
                 syncQueueDao.deleteByKey(item.key)
                 Log.d(TAG, "Synced offline order #${orderEntity.id} to Supabase.")
@@ -1038,12 +1058,26 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
         }
     }
 
+    private suspend fun resolveAuthenticatedUser() =
+        SupabaseManager.auth.currentUserOrNull() ?: run {
+            runCatching { SupabaseManager.auth.awaitInitialization() }
+            SupabaseManager.auth.currentUserOrNull() ?: run {
+                runCatching { SupabaseManager.auth.refreshCurrentSession() }
+                SupabaseManager.auth.currentUserOrNull()
+            }
+        }
+
     private suspend fun processProfileSync(item: SyncQueueEntity): Boolean {
-        val user = SupabaseManager.auth.currentUserOrNull()
+        val user = resolveAuthenticatedUser()
         if (user == null) {
-            // Guest/local-only profile cannot be pushed without auth session
-            syncQueueDao.deleteByKey(item.key)
-            return true
+            // Only discard if this is genuinely a guest/logged-out local change;
+            // keep the queue item for retry if a logged-in user's auth session is still restoring.
+            if (!preferencesManager.isLoggedIn && item.entityId.isBlank()) {
+                syncQueueDao.deleteByKey(item.key)
+                return true
+            }
+            syncQueueDao.markRetry(item.key, item.retryCount + 1, "Menunggu sesi login aktif")
+            return false
         }
 
         val payload = JSONObject(item.payloadJson)
@@ -1070,10 +1104,14 @@ class SenoritaRepository(private val preferencesManager: PreferencesManager) {
     }
 
     private suspend fun processPointsSync(item: SyncQueueEntity): Boolean {
-        val userId = SupabaseManager.auth.currentUserOrNull()?.id
+        val userId = resolveAuthenticatedUser()?.id
         if (userId == null) {
-            syncQueueDao.deleteByKey(item.key)
-            return true
+            if (!preferencesManager.isLoggedIn && item.entityId.isBlank()) {
+                syncQueueDao.deleteByKey(item.key)
+                return true
+            }
+            syncQueueDao.markRetry(item.key, item.retryCount + 1, "Menunggu sesi login aktif")
+            return false
         }
         val points = JSONObject(item.payloadJson).optInt("pointsBalance", preferencesManager.getUserPoints())
         SupabaseManager.postgrest["profiles"].update({

@@ -177,13 +177,20 @@ fun OrderTrackingScreen(
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val (statusCaption, statusHeadline) = when (order.status) {
+                                        OrderStatus.COMPLETED -> "Status pesanan" to "Pesanan Selesai"
+                                        OrderStatus.READY -> "Status pesanan" to "Siap Disajikan / Diambil"
+                                        OrderStatus.CANCELLED -> "Status pesanan" to "Pesanan Dibatalkan"
+                                        OrderStatus.PENDING, OrderStatus.PROCESSING ->
+                                            "Estimasi waktu tunggu" to "${order.estimatedTimeMinutes} menit"
+                                    }
                                     Text(
-                                        text = "Estimasi waktu tunggu",
+                                        text = statusCaption,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
                                     )
                                     Text(
-                                        text = "${order.estimatedTimeMinutes} menit",
+                                        text = statusHeadline,
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onPrimary
@@ -211,14 +218,10 @@ fun OrderTrackingScreen(
                                 vertical = 24.dp
                             )
                     ) {
-                        val steps = listOf(
-                            "Pesanan Diterima Dapur" to true,
-                            "Sedang Dimasak & Disiapkan" to true,
-                            "Siap Disajikan / Diambil" to false,
-                            "Pesanan Selesai" to false
-                        )
+                        val steps = buildOrderTrackingSteps(order.status)
 
-                        steps.forEachIndexed { index, (stepName, isDone) ->
+                        steps.forEachIndexed { index, step ->
+                            val isDone = step.isDone
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -279,7 +282,7 @@ fun OrderTrackingScreen(
                                                 .width(2.dp)
                                                 .height(54.dp)
                                                 .background(
-                                                    if (isDone) {
+                                                    if (isDone && steps[index + 1].isDone) {
                                                         MaterialTheme.colorScheme.primary
                                                     } else {
                                                         MaterialTheme.colorScheme.outlineVariant
@@ -297,35 +300,33 @@ fun OrderTrackingScreen(
                                         .padding(top = 1.dp)
                                 ) {
                                     Text(
-                                        text = stepName,
+                                        text = step.title,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isDone) {
+                                        fontWeight = if (isDone || step.isCurrent) {
                                             FontWeight.Bold
                                         } else {
                                             FontWeight.Normal
                                         },
-                                        color = if (isDone) {
+                                        color = if (isDone || step.isCurrent) {
                                             MaterialTheme.colorScheme.onSurface
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         }
                                     )
 
-                                    if (isDone) {
+                                    if (step.statusLabel != null) {
                                         Spacer(modifier = Modifier.height(4.dp))
 
                                         Text(
-                                            text = "Selesai",
+                                            text = step.statusLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    } else if (index == 2) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-
-                                        Text(
-                                            text = "Menunggu",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (isDone) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else if (order.status == OrderStatus.CANCELLED) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
                                         )
                                     }
                                 }
@@ -435,6 +436,55 @@ fun OrderTrackingScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
+    }
+}
+
+internal data class OrderTrackingStep(
+    val title: String,
+    val isDone: Boolean,
+    val isCurrent: Boolean = false,
+    val statusLabel: String? = null
+)
+
+internal fun buildOrderTrackingSteps(status: OrderStatus): List<OrderTrackingStep> {
+    if (status == OrderStatus.CANCELLED) {
+        return listOf(
+            OrderTrackingStep("Pesanan Diterima Dapur", isDone = false, statusLabel = "Dibatalkan"),
+            OrderTrackingStep("Sedang Dimasak & Disiapkan", isDone = false),
+            OrderTrackingStep("Siap Disajikan / Diambil", isDone = false),
+            OrderTrackingStep("Pesanan Selesai", isDone = false)
+        )
+    }
+
+    val completedCount = when (status) {
+        OrderStatus.PENDING -> 1
+        OrderStatus.PROCESSING -> 2
+        OrderStatus.READY -> 3
+        OrderStatus.COMPLETED -> 4
+        OrderStatus.CANCELLED -> 0
+    }
+
+    val titles = listOf(
+        "Pesanan Diterima Dapur",
+        "Sedang Dimasak & Disiapkan",
+        "Siap Disajikan / Diambil",
+        "Pesanan Selesai"
+    )
+
+    return titles.mapIndexed { index, title ->
+        val isDone = index < completedCount
+        val isCurrent = index == completedCount && completedCount < titles.size
+        val label = when {
+            isDone -> "Selesai"
+            isCurrent -> "Menunggu"
+            else -> null
+        }
+        OrderTrackingStep(
+            title = title,
+            isDone = isDone,
+            isCurrent = isCurrent,
+            statusLabel = label
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import com.senorita.app.data.model.Outlet
 import com.senorita.app.data.model.PointTransaction
 import com.senorita.app.data.model.Reward
 import com.senorita.app.data.remote.model.SupabaseOrder
+import com.senorita.app.data.remote.model.SupabaseOrderLegacy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -143,6 +144,23 @@ fun OrderEntity.toDomain(): Order = Order(
 )
 
 fun OrderEntity.toSupabaseOrder(fallbackUserId: String?): SupabaseOrder = SupabaseOrder(
+    id = id,
+    userId = userId ?: fallbackUserId,
+    customerName = customerName.ifBlank { null },
+    customerPhone = customerPhone.ifBlank { null },
+    outletName = outletName,
+    orderType = orderType,
+    tableNumber = tableNumber.ifBlank { null },
+    subtotal = subtotal,
+    taxAndService = taxAndService,
+    discount = discount,
+    totalAmount = totalAmount,
+    paymentMethod = paymentMethod,
+    status = status,
+    itemsJson = itemsJson.takeIf { it.isNotBlank() } ?: "[]"
+)
+
+fun OrderEntity.toSupabaseOrderLegacy(fallbackUserId: String?): SupabaseOrderLegacy = SupabaseOrderLegacy(
     id = id,
     userId = userId ?: fallbackUserId,
     customerName = customerName.ifBlank { null },

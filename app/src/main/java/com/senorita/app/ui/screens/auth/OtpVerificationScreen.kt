@@ -103,24 +103,9 @@ fun OtpVerificationScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            val phoneDigits = authViewModel.regPhone.filter { it.isDigit() }
-            val nationalPhone = when {
-                phoneDigits.startsWith("62") -> phoneDigits.drop(2)
-                phoneDigits.startsWith("0") -> phoneDigits.drop(1)
-                else -> phoneDigits
-            }
-            val maskedPhone = if (nationalPhone.length > 7) {
-                "+62 ${nationalPhone.take(4)}****${nationalPhone.takeLast(3)}"
-            } else if (nationalPhone.isNotBlank()) {
-                "+62 $nationalPhone"
-            } else {
-                ""
-            }
-            val targetContact = maskedPhone.ifBlank {
-                authViewModel.pendingVerificationEmail
-                    .ifBlank { authViewModel.regEmail.ifBlank { authViewModel.loginEmail } }
-                    .trim()
-            }
+            val targetEmail = authViewModel.pendingVerificationEmail
+                .ifBlank { authViewModel.regEmail.ifBlank { authViewModel.loginEmail } }
+                .trim()
             val countdownText = "%02d:%02d".format(resendCountdown / 60, resendCountdown % 60)
 
             Card(
@@ -135,14 +120,14 @@ fun OtpVerificationScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Kami mengirim kode verifikasi 6 digit ke",
+                        text = "Kami mengirim kode verifikasi 6 digit ke email",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = targetContact.ifBlank { "kontak yang kamu daftarkan" },
+                        text = targetEmail.ifBlank { "email yang kamu daftarkan" },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center
